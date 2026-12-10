@@ -17,6 +17,8 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 const shim = (name: string) =>
   fileURLToPath(new URL(`./node_modules/vite-plugin-node-polyfills/shims/${name}`, import.meta.url));
 
+// GitHub Pages serves the app from /<repo>/, so the project-page build needs a
+// base path; local `just frontend` keeps "/".
 export default defineConfig({
   resolve: {
     alias: [
@@ -36,6 +38,7 @@ export default defineConfig({
       protocolImports: true,
     }),
   ],
+  base: process.env.GITHUB_PAGES ? "/bondra/" : "/",
   server: { port: 5173 },
   build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 4096 },
 });

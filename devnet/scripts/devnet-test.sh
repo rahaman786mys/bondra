@@ -108,6 +108,24 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+# Yaci DevKit publishes Linux and macOS binaries only. On Windows the npm
+# wrapper is present but exits with "Unsupported platform: win32"; running the
+# suite there would fail after the 150 s readiness wait. Degrade exactly like a
+# missing installation (run the smoke test, which self-skips) unless the caller
+# demands a devnet, in which case fail fast with the reason.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
+      echo "✗ Yaci DevKit has no Windows build, but CARDANO_INIT_REQUIRE_DEVNET is set."
+      echo "  Run this suite under WSL or Linux (see README)."
+      exit 1
+    fi
+    echo "• Windows: Yaci DevKit has no win32 build — running the test without a devnet (it will skip)."
+    echo "  Use WSL or Linux for the full integration test."
+    exec node integration.test.mjs
+    ;;
+esac
+
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
