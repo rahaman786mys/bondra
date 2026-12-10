@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import type { LiveCtx } from "../App.js";
 import { COUPON_PER_STEP, debtOf, deadlineOf, demo, stepsElapsed, useNow, type DemoState } from "../lib/demo.js";
-import { ada, countdown, pct } from "../lib/format.js";
+import { ada, countdown, explorerBaseFor, pct } from "../lib/format.js";
 import { AnimatedNumber, Reveal } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
 
@@ -41,18 +41,17 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
   const debtAtMaturity = principal * 1_000_000 + interest;
   const utilisation = Math.round((borrowed / Math.max(1, borrowed + pool)) * 100);
 
-  // Coupons are PREFUNDED: the vault's reserve is the payout source. This
-  // panel compares that reserve with everything still owed across outstanding
-  // certificates. Loan interest grows the pool (governance can top the reserve
-  // up); it is not the payout source itself.
-  const activeBonds = demoState.bonds.filter((b) => !b.principalRedeemed);
+  // Simulation only: compare the simulated vault balance with its remaining obligations.
+  const activeBonds = liveMode ? [] : demoState.bonds.filter((b) => !b.principalRedeemed);
   const couponsPerStep = activeBonds.length * COUPON_PER_STEP;
-  const reserve = demoState.bondVault;
-  const outstanding = activeBonds.reduce((acc, b) => {
-    const remaining = b.coupons.slice(b.claimed).reduce((x, y) => x + y, 0);
-    return acc + remaining + (b.principalRedeemed ? 0 : b.principal);
-  }, 0);
-  const coverage = outstanding === 0 ? null : reserve / outstanding;
+  const reserve = liveMode ? 0 : demoState.bondVault;
+  const outstanding = liveMode
+    ? 0
+    : activeBonds.reduce((acc, b) => {
+        const remaining = b.coupons.slice(b.claimed).reduce((x, y) => x + y, 0);
+        return acc + remaining + (b.principalRedeemed ? 0 : b.principal);
+      }, 0);
+  const coverage = !liveMode && outstanding > 0 ? reserve / outstanding : null;
   const barMax = Math.max(reserve, outstanding, 1);
 
   const run = async (title: string, fn: () => Promise<string | null>) => {
@@ -98,10 +97,10 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
           The other side of the <em>desk</em>.
         </h1>
         <p className="lede">
-          Pool ADA is lent against overcollateralised escrows. Interest is linear per coupon step
-          and settles into the pool; coupons themselves are paid from the vault's prefunded reserve,
-          which governance can top up from the pool. Liquidation recovers the debt from the
-          collateral and returns only the remainder — it never seizes the whole lock-up.
+          Borrow ADA against ADA collateral. Repayment returns the full collateral and pays
+          principal plus accrued interest into the loan pool. After the deadline, liquidation can
+          pay debt from collateral and return any surplus to the borrower. Desk interest stays in
+          the pool.
         </p>
       </div>
 
@@ -177,16 +176,17 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
 
             {overLimit ? (
               <div className="note warn" style={{ marginTop: 12 }}>
-                The mint policy rejects this loan: principal × 10 000 must stay within collateral × max LTV.
+                This loan exceeds the current loan-to-value limit. Reduce the amount borrowed or add
+                collateral.
               </div>
             ) : null}
 
             <button className="btn primary block" style={{ marginTop: 16 }} disabled={paused || overLimit || principal <= 0} onClick={open}>
-              {paused ? "Protocol paused — no new risk" : `Borrow ${principal.toFixed(2)} ADA`}
+              {paused ? "Lending paused" : `Borrow ${principal.toFixed(2)} ADA`}
             </button>
             <div className="note" style={{ marginTop: 12 }}>
-              Collateral locks at the desk with a LoanEscrowDatum; the one-shot note NFT in your
-              wallet is the only thing that can close it.
+              Closing the escrow requires burning the matching loan note. Repayment also requires the
+              borrower's signature. Liquidation is available only after the deadline.
             </div>
           </div>
         </Reveal>
@@ -203,48 +203,67 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
 
             <div className="sheet">
               <div className="sheet-head">
-                <h2 className="sheet-title">Coupon reserve</h2>
-                <span className={`chip ${coverage === null ? "plain" : coverage >= 1 ? "green" : "verm"}`}>
-                  {coverage === null ? "no bonds" : coverage >= 1 ? "fully prefunded" : "underfunded"}
+                <h2 className="sheet-title">Simulated vault coverage</h2>
+                <span className={`chip ${liveMode ? "plain" : coverage === null ? "plain" : coverage >= 1 ? "green" : "verm"}`} style={{ whiteSpace: "normal", textAlign: "right", maxWidth: "62%" }}>
+                  {liveMode
+                    ? "not read on preprod"
+                    : coverage === null
+                      ? "No active certificates"
+                      : coverage >= 1
+                        ? "Covers displayed obligations"
+                        : "Below displayed obligations"}
                 </span>
               </div>
-              <div className="stack" style={{ gap: 10 }}>
-                <div className="cover-row">
-                  <span className="label">vault reserve</span>
-                  <div className="cover-bar">
-                    <motion.i
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, (reserve / barMax) * 100)}%` }}
-                      transition={{ duration: 0.8, ease: "easeOut" }}
-                      style={{ background: "var(--green)" }}
-                    />
+              {liveMode ? (
+                <div className="note">
+                  This Preprod deployment reads the loan desk. Bond-vault balances are not read in
+                  this build; coupons use the separate CIP-113 vault. Loan interest stays in the pool.
+                </div>
+              ) : (
+                <>
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="cover-row">
+                      <span className="label">Simulated vault balance</span>
+                      <div className="cover-bar">
+                        <motion.i
+                          initial={{ width: 0 }}
+                          animate={{ width: `${Math.min(100, (reserve / barMax) * 100)}%` }}
+                          transition={{ duration: 0.8, ease: "easeOut" }}
+                          style={{ background: "var(--green)" }}
+                        />
+                      </div>
+                      <span className="val">{ada(reserve)} ADA</span>
+                    </div>
+                    <div className="cover-row">
+                      <span className="label">Remaining simulated obligations</span>
+                      <div className="cover-bar">
+                        <motion.i
+                          initial={{ width: 0 }}
+                          animate={{ width: `${Math.min(100, (outstanding / barMax) * 100)}%` }}
+                          transition={{ duration: 0.8, ease: "easeOut", delay: 0.1 }}
+                          style={{ background: "var(--verm)" }}
+                        />
+                      </div>
+                      <span className="val">{ada(outstanding)} ADA</span>
+                    </div>
+                    <div className="spread" style={{ marginTop: 2 }}>
+                      <span className="mini-label">Vault balance / displayed obligations</span>
+                      <span className="num" style={{ fontSize: 15, fontWeight: 600 }}>
+                        {coverage === null
+                          ? "—"
+                          : coverage >= 9.99
+                            ? ">999%"
+                            : `${(coverage * 100).toFixed(0)}%`}
+                      </span>
+                    </div>
                   </div>
-                  <span className="val">{ada(reserve)} ADA</span>
-                </div>
-                <div className="cover-row">
-                  <span className="label">still owed</span>
-                  <div className="cover-bar">
-                    <motion.i
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, (outstanding / barMax) * 100)}%` }}
-                      transition={{ duration: 0.8, ease: "easeOut", delay: 0.1 }}
-                      style={{ background: "var(--verm)" }}
-                    />
+                  <div className="note" style={{ marginTop: 12 }}>
+                    This compares simulated vault balances with unclaimed coupons and outstanding
+                    principal. It excludes claimed coupons awaiting redemption. Loan interest stays in
+                    the separate pool.
                   </div>
-                  <span className="val">{ada(outstanding)} ADA</span>
-                </div>
-                <div className="spread" style={{ marginTop: 2 }}>
-                  <span className="mini-label">reserve / obligations</span>
-                  <span className="num" style={{ fontSize: 15, fontWeight: 600 }}>
-                    {coverage === null ? "—" : `${(coverage * 100).toFixed(0)}%`}
-                  </span>
-                </div>
-              </div>
-              <div className="note" style={{ marginTop: 12 }}>
-                Coupons are prefunded: the vault reserve pays them (deposits and top-ups fund it).
-                The loan desk is separate — its interest grows the pool, which governance can use to
-                top the reserve up. The demo shows both balances side by side.
-              </div>
+                </>
+              )}
             </div>
 
             <div className="sheet">
@@ -297,11 +316,17 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       const deadline = d.openedAt + d.termSteps * liveInterval;
                       const after = t >= deadline + 1;
                       const isMine = d.borrower === live!.snapshot!.keyHash;
-                      const label = live!.session.labelForTokenHex(d.tokenName);
+                      // Key exits by the escrow's exact unit: two notes can share
+                      // a label and differ by policy.
+                      const unit = d.notePolicy + d.tokenName;
+                      const label = live!.session.labelForUnit(unit);
+                      const hasNote = live!.session.hasNoteForUnit(unit);
+                      const missingNote =
+                        "This browser has no saved parameters for this loan note. Use the browser profile that opened the loan, or recover the note parameters with the CLI.";
                       const key = `${e.utxo.txHash}#${e.utxo.outputIndex}`;
                       return (
                         <tr key={key}>
-                          <td className="num" style={{ fontSize: 11 }}>{d.tokenName.slice(0, 10)}…</td>
+                          <td className="num" style={{ fontSize: 11 }}>{label ?? d.tokenName.slice(0, 10) + "…"}</td>
                           <td>{isMine ? "you" : d.borrower.slice(0, 8) + "…"}</td>
                           <td className="num">{ada(d.collateral)}</td>
                           <td className="num">{ada(d.principal)}</td>
@@ -310,14 +335,15 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td className="num">{after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
                             {isMine ? (
-                              <button className="btn primary small" disabled={!label} onClick={() => void run("Repay loan", () => live!.session.repay(label!, d.tokenName))}>
+                              <button className="btn primary small" disabled={!hasNote} onClick={() => void run("Repay loan", () => live!.session.repay(unit))}>
                                 Repay
                               </button>
                             ) : after ? (
-                              <button className="btn small" disabled={!label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!, d.tokenName))}>
+                              <button className="btn small" disabled={!hasNote} onClick={() => void run("Liquidate", () => live!.session.liquidate(unit))}>
                                 Liquidate
                               </button>
                             ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
+                            {!hasNote ? <div className="exit-missing">{missingNote}</div> : null}
                           </td>
                         </tr>
                       );
@@ -368,11 +394,13 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                   const deadline = d.openedAt + d.termSteps * liveInterval;
                   const after = t >= deadline + 1;
                   const isMine = d.borrower === live!.snapshot!.keyHash;
-                  const label = live!.session.labelForTokenHex(d.tokenName);
+                  const unit = d.notePolicy + d.tokenName;
+                  const label = live!.session.labelForUnit(unit);
+                  const hasNote = live!.session.hasNoteForUnit(unit);
                   return (
                     <div className="sheet thin" key={`${e.utxo.txHash}#${e.utxo.outputIndex}`}>
                       <div className="spread">
-                        <span className="num small">{d.tokenName.slice(0, 10)}…</span>
+                        <span className="num small">{label ?? d.tokenName.slice(0, 10) + "…"}</span>
                         <span className="chip plain" style={{ transform: "none" }}>{isMine ? "you" : d.borrower.slice(0, 8) + "…"}</span>
                       </div>
                       <div className="serif" style={{ fontSize: 24, marginTop: 6 }}>
@@ -384,14 +412,20 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       </div>
                       <div style={{ marginTop: 10 }}>
                         {isMine ? (
-                          <button className="btn primary small" disabled={!label} onClick={() => void run("Repay loan", () => live!.session.repay(label!, d.tokenName))}>
+                          <button className="btn primary small" disabled={!hasNote} onClick={() => void run("Repay loan", () => live!.session.repay(unit))}>
                             Repay {ada(debt)} ADA
                           </button>
                         ) : after ? (
-                          <button className="btn small" disabled={!label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!, d.tokenName))}>
+                          <button className="btn small" disabled={!hasNote} onClick={() => void run("Liquidate", () => live!.session.liquidate(unit))}>
                             Liquidate
                           </button>
                         ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
+                        {!hasNote ? (
+                          <div className="exit-missing">
+                            This browser has no saved parameters for this loan note. Use the browser
+                            profile that opened the loan, or recover the note parameters with the CLI.
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -439,8 +473,9 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
           state={tx.stage}
           hash={tx.hash}
           error={tx.error}
+          statusText={tx.simulated ? "Recorded in Simulation" : tx.stage === "success" ? "Submitted · awaiting inclusion" : undefined}
           onClose={() => { setTx(null); void live?.refresh(); }}
-          explorerBase={live?.deployment.network === "mainnet" ? "https://cardanoscan.io/transaction/" : "https://preview.cardanoscan.io/transaction/"}
+          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
         />
       ) : null}
     </>

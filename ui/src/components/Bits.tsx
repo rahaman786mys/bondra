@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { useDialog } from "../lib/dialog.js";
 
 /** The one shared modal: a docket sheet with a wax-stamp state. */
 export function TxModal({
@@ -7,6 +8,7 @@ export function TxModal({
   hash,
   error,
   note,
+  statusText,
   onClose,
   explorerBase,
   primary,
@@ -16,11 +18,13 @@ export function TxModal({
   hash?: string;
   error?: string;
   note?: string;
+  statusText?: string;
   onClose: () => void;
   explorerBase?: string;
   primary?: { label: string; onClick: () => void };
 }) {
   const done = state === "success" || state === "error";
+  const modalRef = useDialog(onClose);
   const stampText = state === "success" ? "entered" : state === "error" ? "refused" : "pressing";
   const stampColor = state === "error" ? "var(--verm)" : state === "success" ? "var(--green)" : "var(--faint)";
 
@@ -34,7 +38,11 @@ export function TxModal({
         onClick={done ? onClose : undefined}
       >
         <motion.div
+          ref={modalRef}
           className="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tx-modal-title"
           initial={{ opacity: 0, y: 22, rotate: 0.4 }}
           animate={{ opacity: 1, y: 0, rotate: 0 }}
           exit={{ opacity: 0, y: 12 }}
@@ -44,10 +52,10 @@ export function TxModal({
           <div className="modal-stamp" style={{ color: stampColor }}>
             <span>{stampText}</span>
           </div>
-          <h3>{title}</h3>
+          <h3 id="tx-modal-title">{title}</h3>
           <div className="row" style={{ margin: "10px 0 16px", gap: 10 }}>
             {state === "success" ? (
-              <span className="chip green">confirmed</span>
+              <span className="chip green">{statusText ?? "confirmed"}</span>
             ) : state === "error" ? (
               <span className="chip verm">failed</span>
             ) : (

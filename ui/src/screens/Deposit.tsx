@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import type { LiveCtx, Tab } from "../App.js";
 import { BOND_STEPS, COUPON_PER_STEP, UNIT_PRINCIPAL, demo, type DemoState } from "../lib/demo.js";
-import { ada } from "../lib/format.js";
+import { ada, explorerBaseFor } from "../lib/format.js";
 import { Guilloche, Reveal, Seal, Stamp, Tilt } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
 
@@ -253,6 +253,7 @@ export default function Deposit({
               ? "Next coupon falls due in 15 s. It appears as Claim on the certificate — no tab hunting."
               : undefined
           }
+          statusText={tx.simulated ? "Recorded in Simulation" : "Submitted · awaiting inclusion"}
           onClose={() => setTx(null)}
           primary={
             tx.stage === "success"
@@ -265,7 +266,7 @@ export default function Deposit({
                 }
               : undefined
           }
-          explorerBase={live?.deployment.network === "mainnet" ? "https://cardanoscan.io/transaction/" : "https://preview.cardanoscan.io/transaction/"}
+          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
         />
       ) : null}
     </>

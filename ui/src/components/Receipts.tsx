@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { useDialog } from "../lib/dialog.js";
 
 /**
  * The two real preprod transactions behind the loan desk. Static on purpose:
@@ -13,16 +14,21 @@ const DESK_ADDRESS = "addr_test1wzpa4p59qf8dz7jq7r3m0g8mjzv5d40u87hdmwvss2mg8ccj
 const tx = (hash: string) => `https://preprod.cardanoscan.io/transaction/${hash}`;
 
 export function Receipts({ onClose }: { onClose: () => void }) {
+  const modalRef = useDialog(onClose);
   return (
     <div className="overlay" onClick={onClose}>
       <motion.div
+        ref={modalRef}
         className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="receipts-title"
         style={{ width: "min(660px, 94vw)" }}
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3>Preprod receipts</h3>
+        <h3 id="receipts-title">Preprod receipts</h3>
         <div className="dim small" style={{ marginBottom: 14 }}>
           <b>Loan desk · Cardano preprod.</b> Real transactions, not a simulation. The certificate
           walkthrough in this app is a <b>Simulation</b>.

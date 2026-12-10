@@ -1005,6 +1005,17 @@ h1, h2, h3 { margin: 0; font-family: var(--serif); font-weight: 400; }
 
 .fade-up { will-change: transform, opacity; }
 
+.exit-missing {
+  margin-top: 6px;
+  max-width: 230px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.45;
+  color: var(--verm);
+  white-space: normal;
+  text-align: left;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

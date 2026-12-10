@@ -2,10 +2,10 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import { applyParamsToScript, resolveScriptHash } from "@meshsdk/core";
-import { getBundledValidators } from "bondra-off-chain";
+import { chainTime, getBundledValidators } from "bondra-off-chain";
 import type { LiveCtx } from "../App.js";
 import { demo, useNow, type DemoState } from "../lib/demo.js";
-import { countdown, pct } from "../lib/format.js";
+import { countdown, explorerBaseFor, pct } from "../lib/format.js";
 import { AnimatedNumber, Guilloche, Reveal, Stamp } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
 
@@ -23,8 +23,11 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
   const t = useNow();
   const reduce = useStill();
   const liveMode = live !== null && live.snapshot !== null;
+  const readState =
+    live !== null && live.snapshot === null ? (live.error ? "error" : "reading") : "ok";
   const params = liveMode ? live!.snapshot!.settings : demoState.params;
-  const pending = demoState.pending;
+  const chainPending = liveMode ? live!.snapshot!.settings.pending : null;
+  const simPending = !liveMode && live === null ? demoState.pending : null;
   const [stamp, setStamp] = useState(0);
 
   const [form, setForm] = useState({
@@ -32,29 +35,77 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
     maxLtvBps: demoState.params.maxLtvBps,
     loanTermSteps: demoState.params.loanTermSteps,
   });
-  const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; hash?: string; error?: string; simulated?: boolean } | null>(null);
+  const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; hash?: string; error?: string; simulated?: boolean; statusText?: string } | null>(null);
 
   const propose = (paused: boolean) => {
     if (liveMode) {
-      setTx({ title: "Update settings", stage: "building", simulated: false });
-      live!.session
-        .setSettings({ paused, ...form })
-        .then(({ applyTx }) => {
+      void (async () => {
+        setTx({ title: "Submit Settings update", stage: "building", simulated: false });
+        let proposeTx = "";
+        try {
+          const proposal = await live!.session.settings.proposeSettings({ paused, ...form });
+          proposeTx = await live!.session.submit(proposal.built);
+          setTx({
+            title: "Proposal submitted",
+            stage: "success",
+            hash: proposeTx,
+            simulated: false,
+            statusText: "Proposal submitted · apply pending",
+          });
+          void live!.refresh();
+          for (let i = 0; i < 300; i++) {
+            const now = await chainTime(live!.session.provider);
+            if (now >= proposal.applyAfter) break;
+            await new Promise((r) => setTimeout(r, 2_000));
+          }
+          const applied = await live!.session.settings.apply();
+          const applyTx = await live!.session.submit(applied);
           setStamp((s) => s + 1);
-          setTx({ title: "Update settings", stage: "success", hash: applyTx, simulated: false });
-        })
-        .catch((e) => setTx({ title: "Update settings", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false }))
-        .finally(() => void live?.refresh());
+          setTx({
+            title: "Settings applied",
+            stage: "success",
+            hash: applyTx,
+            simulated: false,
+            statusText: "Submitted · awaiting inclusion",
+          });
+          void live!.refresh();
+        } catch (e) {
+          setTx({
+            title: proposeTx ? "Proposal submitted · apply failed" : "Settings update failed",
+            stage: "error",
+            hash: proposeTx || undefined,
+            error: e instanceof Error ? e.message : String(e),
+            simulated: false,
+          });
+        }
+      })();
       return;
     }
     demo.proposeParams({ paused, ...form });
-    setTx({ title: "Propose (simulated)", stage: "success", simulated: true });
+    setTx({ title: "Propose (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" });
   };
 
   const apply = () => {
+    if (liveMode) {
+      void (async () => {
+        setTx({ title: "Apply settings update", stage: "building", simulated: false });
+        try {
+          const applied = await live!.session.settings.apply();
+          const hash = await live!.session.submit(applied);
+          setStamp((s) => s + 1);
+          setTx({ title: "Settings applied", stage: "success", hash, simulated: false, statusText: "Submitted · awaiting inclusion" });
+          void live!.refresh();
+        } catch (e) {
+          setTx({ title: "Apply settings update", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false });
+        }
+      })();
+      return;
+    }
     const res = demo.applyParams();
     if (res.ok) setStamp((s) => s + 1);
-    setTx(res.ok ? { title: "Apply (simulated)", stage: "success", simulated: true } : { title: "Apply", stage: "error", error: res.error, simulated: true });
+    setTx(res.ok
+      ? { title: "Apply (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" }
+      : { title: "Apply", stage: "error", error: res.error, simulated: true });
   };
 
   return (
@@ -65,9 +116,9 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
           The <em>rulebook</em>, in plain ink.
         </h1>
         <p className="lede">
-          The desk holds no admin key. It reads pause state, interest, LTV and term from a
-          contracts-library Settings reference input on every spend; changing them takes a propose,
-          a delay, then an apply — two transactions, both visible.
+          The desk reads its rules from a ContractsLibrary Settings reference. One authorized key
+          controls updates through two transactions: propose and apply.
+          {liveMode ? " This Preprod instance has a configured delay of zero." : ""}
         </p>
       </div>
 
@@ -122,35 +173,70 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
           <div className="sheet" style={{ position: "relative", overflow: "hidden" }}>
             <Guilloche size={280} className="guilloche" style={{ right: -80, top: -80, position: "absolute" }} opacity={0.1} draw={false} />
             <div className="sheet-head">
-              <h2 className="sheet-title">Pending proposal</h2>
-              <span className="mini-label">{liveMode ? "live" : "simulated"}</span>
+              <h2 className="sheet-title">
+                {liveMode ? "Pending Preprod proposal" : "Pending simulated proposal"}
+              </h2>
+              <span className="mini-label">{liveMode ? "Preprod" : "Simulation"}</span>
             </div>
 
-            {pending ? (
+            {readState === "reading" ? (
+              <div className="empty" style={{ padding: "26px 10px" }}>
+                <div className="serif" style={{ fontSize: 22 }}>Reading Preprod Settings…</div>
+              </div>
+            ) : readState === "error" ? (
+              <div className="empty" style={{ padding: "26px 10px" }}>
+                <div className="serif" style={{ fontSize: 22 }}>Preprod Settings unavailable.</div>
+                <div className="dim small" style={{ marginTop: 6 }}>{live?.error}</div>
+              </div>
+            ) : liveMode && chainPending ? (
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div className="dim small" style={{ marginBottom: 8 }}>
+                  Applies after {new Date(chainPending.applyAfter).toISOString()}
+                </div>
+                <table className="ledger">
+                  <tbody>
+                    <tr><td className="dim">pause_protocol</td><td className="num">{String(chainPending.paused)}</td></tr>
+                    <tr><td className="dim">interest</td><td className="num">{pct(chainPending.interestBpsPerStep)} / step</td></tr>
+                    <tr><td className="dim">max LTV</td><td className="num">{pct(chainPending.maxLtvBps, 0)}</td></tr>
+                    <tr><td className="dim">term</td><td className="num">{chainPending.loanTermSteps} steps</td></tr>
+                  </tbody>
+                </table>
+                <button
+                  className="btn primary block"
+                  style={{ marginTop: 12 }}
+                  disabled={t < chainPending.applyAfter}
+                  onClick={apply}
+                >
+                  {t < chainPending.applyAfter ? `Apply in ${countdown(chainPending.applyAfter - t)}` : "Apply now"}
+                </button>
+              </div>
+            ) : !liveMode && simPending ? (
               <div className="row" style={{ gap: 22, alignItems: "center", flexWrap: "wrap" }}>
-                <CountdownRing applyAfter={pending.applyAfter} proposedAt={pending.proposedAt} now={t} />
+                <CountdownRing applyAfter={simPending.applyAfter} proposedAt={simPending.proposedAt} now={t} />
                 <div style={{ flex: 1, minWidth: 180 }}>
                   <table className="ledger">
                     <tbody>
-                      <tr><td className="dim">pause_protocol</td><td className="num">{String(pending.value.paused)}</td></tr>
-                      <tr><td className="dim">interest</td><td className="num">{pct(pending.value.interestBpsPerStep)} / step</td></tr>
-                      <tr><td className="dim">max LTV</td><td className="num">{pct(pending.value.maxLtvBps, 0)}</td></tr>
-                      <tr><td className="dim">term</td><td className="num">{pending.value.loanTermSteps} steps</td></tr>
+                      <tr><td className="dim">pause_protocol</td><td className="num">{String(simPending.value.paused)}</td></tr>
+                      <tr><td className="dim">interest</td><td className="num">{pct(simPending.value.interestBpsPerStep)} / step</td></tr>
+                      <tr><td className="dim">max LTV</td><td className="num">{pct(simPending.value.maxLtvBps, 0)}</td></tr>
+                      <tr><td className="dim">term</td><td className="num">{simPending.value.loanTermSteps} steps</td></tr>
                     </tbody>
                   </table>
                   <button
                     className="btn primary block"
                     style={{ marginTop: 12 }}
-                    disabled={t < pending.applyAfter}
+                    disabled={t < simPending.applyAfter}
                     onClick={apply}
                   >
-                    {t < pending.applyAfter ? `Apply in ${countdown(pending.applyAfter - t)}` : "Apply now"}
+                    {t < simPending.applyAfter ? `Apply in ${countdown(simPending.applyAfter - t)}` : "Apply now"}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="empty" style={{ padding: "26px 10px" }}>
-                <div className="serif" style={{ fontSize: 22 }}>Nothing on the table</div>
+                <div className="serif" style={{ fontSize: 22 }}>
+                  {liveMode ? "No on-chain update pending." : "No simulated update pending."}
+                </div>
                 <div className="dim small" style={{ marginTop: 6 }}>
                   Changes take effect only after an explicit propose → apply pair.
                 </div>
@@ -158,14 +244,13 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
             )}
 
             <div className="hairline" />
-            <div className="mini-label" style={{ marginBottom: 8 }}>What the pause does</div>
+            <div className="mini-label" style={{ marginBottom: 8 }}>What pause blocks</div>
             <div className="note" style={{ marginBottom: 8 }}>
-              <b>Stops new risk:</b> lending (<span className="mono">Lend</span>) and settlement
-              (<span className="mono">Settle</span>, <span className="mono">Repay</span>) are gated.
+              Pause blocks new note minting and lending. Repayment, settlement and liquidation still
+              require readable Settings and must meet their own checks.
             </div>
             <div className="note">
-              <b>Never traps the vault:</b> bond coupons and redemptions live in the CIP-113 vault, a
-              separate script the pause does not touch.
+              Bond coupon claims and redemptions use the separate CIP-113 vault.
             </div>
           </div>
         </Reveal>
@@ -193,14 +278,19 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
               </div>
             </div>
             <div className="row wrap" style={{ marginTop: 4 }}>
-              <button className="btn primary" onClick={() => propose(params.paused)}>Propose update</button>
+              <button className="btn primary" onClick={() => propose(params.paused)}>
+                {liveMode ? "Submit Settings update" : "Propose update"}
+              </button>
               <button className="btn ghost" onClick={() => propose(!params.paused)}>
-                Propose {params.paused ? "unpause" : "pause"}
+                {liveMode
+                  ? `Submit ${params.paused ? "unpause" : "pause"} update`
+                  : `Propose ${params.paused ? "unpause" : "pause"}`}
               </button>
             </div>
             <div className="note" style={{ marginTop: 14 }}>
-              On a live deployment the UI proposes, waits out the delay against the chain's own clock,
-              then applies — a single click that produces two transactions.
+              {liveMode
+                ? "Only the configured Settings authority can propose and apply an update. Your wallet signs two transactions."
+                : "Apply the simulated update when the countdown ends."}
             </div>
           </div>
         </Reveal>
@@ -208,8 +298,10 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
         <Reveal delay={0.08}>
           <div className="sheet">
             <div className="sheet-head">
-              <h2 className="sheet-title">On-chain identities</h2>
-              <span className="mini-label">public data</span>
+              <h2 className="sheet-title">
+                {liveMode ? "Preprod script identities" : "Blueprint example"}
+              </h2>
+              <span className="mini-label">{liveMode ? "Deployment data" : "Example parameters"}</span>
             </div>
             <div className="stack" style={{ gap: 12 }}>
               <div>
@@ -239,8 +331,9 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
               )}
             </div>
             <div className="note" style={{ marginTop: 14 }}>
-              The hash above in demo mode is computed from the bundled blueprint with example
-              parameters — real code, example instance.
+              {liveMode
+                ? "These identities are derived from the configured Preprod Settings instance."
+                : "This hash is derived from the bundled blueprint using example parameters."}
             </div>
           </div>
         </Reveal>
@@ -249,17 +342,17 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
       <Reveal>
         <div className="sheet">
           <div className="sheet-head">
-            <h2 className="sheet-title">What the validators guarantee</h2>
+            <h2 className="sheet-title">Desk checks and limits</h2>
             <span className="mini-label">invariants</span>
           </div>
           <div className="grid cols-2" style={{ gap: 0, columnGap: 32 }}>
             {[
-              ["One note per loan", "Opening spends the borrower's seed UTxO, so a note can never be minted twice for the same position."],
-              ["Burn exactly once", "Escrow value leaves only in a transaction that burns the note by exactly −1."],
-              ["Debt paid in full", "The pool's gain on a close equals principal plus linear interest — no partial settlement."],
-              ["Collateral only to its owner", "Repay needs the borrower's signature; liquidation is open after the deadline."],
-              ["LTV bound at open", "principal × 10 000 ≤ collateral × max LTV is checked by the note and the pool."],
-              ["Bond invariants inherited", "Certificate custody, one claim per step, burn-to-pay exactness and graduation integrity (library I1–I10)."],
+              ["One-shot mint", "The note policy consumes a specific seed UTxO on mint."],
+              ["Matching burn", "The escrow records the note policy and asset name used to check the burn."],
+              ["Repayment", "The borrower signs; principal and accrued interest go to the pool and the full collateral returns."],
+              ["Liquidation", "After the deadline, the matching note must be burned. Debt goes to the pool; any surplus goes to the borrower."],
+              ["Opening checks", "The desk checks the loan-to-value cap and that debt at maturity does not exceed collateral."],
+              ["Separate bond rules", "ContractsLibrary supplies certificate custody, coupon claims and vault redemption."],
             ].map(([title, body], i) => (
               <div key={title} style={{ display: "grid", gridTemplateColumns: "26px 1fr", gap: 10, padding: "12px 0", borderBottom: "1px solid var(--rule-soft)" }}>
                 <span className="serif" style={{ fontSize: 15, color: "var(--faint)" }}>{["i", "ii", "iii", "iv", "v", "vi"][i]}</span>
@@ -279,8 +372,9 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
           state={tx.stage}
           hash={tx.hash}
           error={tx.error}
+          statusText={tx.statusText ?? (tx.simulated ? "Recorded in Simulation" : "Submitted · awaiting inclusion")}
           onClose={() => setTx(null)}
-          explorerBase={live?.deployment.network === "mainnet" ? "https://cardanoscan.io/transaction/" : "https://preview.cardanoscan.io/transaction/"}
+          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
         />
       ) : null}
     </>

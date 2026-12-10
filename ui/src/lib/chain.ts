@@ -247,30 +247,35 @@ export class LiveSession {
     return txHash;
   }
 
-  private requireNote(tokenName: string, tokenHex?: string) {
-    const note = loadNote(tokenName, tokenHex);
+  private requireNote(unit: string) {
+    const note = loadAllNotes()[unit];
     if (!note) {
       throw new Error(
-        `This browser does not hold the note's parameterisation for "${tokenName}". ` +
-          "Open the loan from this browser, so it can be closed here.",
+        "This browser has no saved parameters for this loan note. Use the browser " +
+          "profile that opened the loan, or recover the note parameters with the CLI.",
       );
     }
     return note;
   }
 
-  /** The loan label under which this browser stored a note, by its token hex. */
-  labelForTokenHex(tokenHex: string): string | undefined {
-    for (const note of Object.values(loadAllNotes())) {
-      if (note.tokenHex === tokenHex) return note.tokenName;
-    }
-    return undefined;
+  /** True when this browser holds the parameters for this exact note unit. */
+  hasNoteForUnit(unit: string): boolean {
+    return loadAllNotes()[unit] !== undefined;
   }
 
-  async repay(tokenName: string, tokenHexArg?: string): Promise<string> {
-    const tokenHex = tokenHexArg ?? toHex(tokenName);
-    const note = this.requireNote(tokenName, tokenHex);
-    const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
-    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
+  /** The label saved at open time for this exact unit (display only). */
+  labelForUnit(unit: string): string | undefined {
+    return loadAllNotes()[unit]?.tokenName;
+  }
+
+  async repay(unit: string): Promise<string> {
+    const note = this.requireNote(unit);
+    const address = await this.wallet.getChangeAddress();
+    if (!(await this.loan.noteUtxoAt(address, unit))) {
+      throw new Error("The connected wallet does not hold this loan note.");
+    }
+    const escrow = await this.loan.escrowForUnit(unit);
+    if (!escrow) throw new Error("No open escrow for this loan note.");
     const built = await this.loan.repayLoan({
       escrowUtxo: escrow.utxo,
       datum: escrow.datum,
@@ -280,11 +285,14 @@ export class LiveSession {
     return this.submit(built);
   }
 
-  async liquidate(tokenName: string, tokenHexArg?: string): Promise<string> {
-    const tokenHex = tokenHexArg ?? toHex(tokenName);
-    const note = this.requireNote(tokenName, tokenHex);
-    const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
-    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
+  async liquidate(unit: string): Promise<string> {
+    const note = this.requireNote(unit);
+    const address = await this.wallet.getChangeAddress();
+    if (!(await this.loan.noteUtxoAt(address, unit))) {
+      throw new Error("The connected wallet does not hold this loan note.");
+    }
+    const escrow = await this.loan.escrowForUnit(unit);
+    if (!escrow) throw new Error("No open escrow for this loan note.");
     const built = await this.loan.liquidateLoan({
       escrowUtxo: escrow.utxo,
       datum: escrow.datum,
@@ -324,11 +332,6 @@ export function toHex(label: string): string {
     .join("");
   if (hex.length > 64) throw new Error("token name exceeds 32 bytes");
   return hex;
-}
-
-export function unitFor(tokenHex: string): string {
-  const note = Object.values(loadAllNotes()).find((n) => n.tokenHex === tokenHex);
-  return note ? note.notePolicyId + tokenHex : tokenHex;
 }
 
 type StoredNote = {
@@ -378,11 +381,9 @@ function rememberNote(unit: string, note: StoredNote): void {
   localStorage.setItem(NOTES_KEY, JSON.stringify(all));
 }
 
-/** A stored note by label, disambiguated by token hex when two loans share a name. */
-export function loadNote(tokenName: string, tokenHex?: string): StoredNote | undefined {
-  const notes = Object.values(loadAllNotes());
-  if (tokenHex !== undefined) return notes.find((n) => n.tokenHex === tokenHex);
-  return notes.find((n) => n.tokenName === tokenName);
+/** A stored note by its exact unit (policy id + token hex). */
+export function loadNote(unit: string): StoredNote | undefined {
+  return loadAllNotes()[unit];
 }
 
 /** Read-only preprod state: no wallet, no signing. */

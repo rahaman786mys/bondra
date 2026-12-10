@@ -12,13 +12,10 @@ import {
   settingsRefFor,
 } from "bondra-off-chain";
 import { ada, pct, shortHash } from "../lib/format.js";
+import { useDialog } from "../lib/dialog.js";
 
-/**
- * Read-only preprod board: Settings datum, pool and open escrows straight from
- * chain, with no wallet. Lets a judge inspect the deployment in a clean
- * browser. Links every referenced transaction to the preprod explorer.
- */
 export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFile; onClose: () => void }) {
+  const modalRef = useDialog(onClose);
   const [data, setData] = useState<ReadOnlyState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [desk, setDesk] = useState<{ address: string; hash: string } | null>(null);
@@ -58,13 +55,17 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
   return (
     <div className="overlay" onClick={onClose}>
       <motion.div
+        ref={modalRef}
         className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="preprod-board-title"
         style={{ width: "min(680px, 94vw)" }}
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3>Preprod · read-only</h3>
+        <h3 id="preprod-board-title">Preprod · read-only</h3>
         <div className="dim small" style={{ marginBottom: 14 }}>
           Chain data only — not the simulation. Every hash links to the preprod explorer.
         </div>

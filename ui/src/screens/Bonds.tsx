@@ -22,10 +22,13 @@ export default function Bonds({
   const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; error?: string; simulated?: boolean } | null>(null);
   const [stamp, setStamp] = useState(0);
 
-  const mine = demoState.bonds
+  // Preprod in this build reads the loan desk only. Never show simulated
+  // certificates in Preprod mode; the empty state says bond reads are pending.
+  const source = liveMode ? [] : demoState.bonds;
+  const mine = source
     .filter((b) => b.holder === demoState.persona && !b.principalRedeemed)
     .sort((a, b) => b.startedAt - a.startedAt);
-  const others = demoState.bonds.filter((b) => b.holder !== demoState.persona);
+  const others = source.filter((b) => b.holder !== demoState.persona);
   const [justTransferred, setJustTransferred] = useState<string | null>(null);
 
   const run = (title: string, fn: () => { ok: boolean; error?: string }, onSuccess?: () => void) => {
@@ -161,6 +164,7 @@ export default function Bonds({
           title={tx.simulated ? `${tx.title} (simulated)` : tx.title}
           state={tx.stage}
           error={tx.error}
+          statusText="Recorded in Simulation"
           note={
             tx.stage === "success" && tx.title === "Transfer certificate"
               ? "The unclaimed coupons and the right to principal at maturity moved with the certificate."

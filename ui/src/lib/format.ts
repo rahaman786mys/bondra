@@ -45,3 +45,11 @@ export function dateTime(ms: number): string {
     minute: "2-digit",
   });
 }
+
+/** Public explorer base for a network; undefined for Simulation/devnet. */
+export function explorerBaseFor(network: string | undefined): string | undefined {
+  if (network === "mainnet") return "https://cardanoscan.io/transaction/";
+  if (network === "preprod") return "https://preprod.cardanoscan.io/transaction/";
+  if (network === "preview") return "https://preview.cardanoscan.io/transaction/";
+  return undefined;
+}

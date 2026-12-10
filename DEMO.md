@@ -1,176 +1,56 @@
-# Bondra — demo script & pitch notes
+# Bondra — demo script
 
-One line: **Bondra turns a fixed-term ADA deposit into a transferable, coupon-paying
-bond certificate — and lends against it from an on-chain desk whose only admin surface
-is a delayed Settings vote.**
+**The certificate changes hands. Its unclaimed coupons and principal claim follow it.**
 
-## Before the demo
+Bondra gives a Cardano treasury a way to fund coupons upfront and issue transferable, fixed-term ADA certificates. The certificate walkthrough uses simulated ADA. The separate loan desk has historical open and repay receipts on Cardano Preprod.
 
-```bash
-just build                    # blueprint → off-chain package → UI bundle
-just -f ui/Justfile dev       # http://localhost:5173
-```
+## Set up
 
-Open the app, press **Demo** (default). The demo is a local simulation that follows
-the protocol's real economics; nothing moves on chain. Reset anytime by clearing
-site data (`localStorage`), or run `demo.reset()` from the console.
+Open the [hosted Simulation](https://rahaman786mys.github.io/bondra/) in a fresh browser profile, with **Holder** selected. For a local rehearsal, use `just -f ui/Justfile dev` and open <http://localhost:5173>. Add `?still=1` for a still layout. Keep the two fallback images below ready.
 
-The 15-second step cadence exists so a live audience can watch a full bond mature.
-Production vaults bake contractual intervals (e.g. 30 days).
+The offer is **100 ADA principal · four 2.50 ADA coupons**. The Simulation advances one step every 15 seconds. Neither its transfer nor its coupon redemption submits a transaction.
 
-## Design notes (what the judges are looking at)
+## 60-second opening
 
-The app is an *issuing house*, not a dashboard: ledger paper with a drafting
-grid, Fraunces display type, vermilion stamps, cobalt arithmetic, guilloché
-rosettes, perforated coupon stubs and a 3-D seal. Motion answers actions —
-the mint stamps the certificate, claimed coupons settle into the stub, the
-loan escrow draws itself, the settings countdown ring drains, the engraved backdrop
-drifts and the ink bloom follows your cursor. Toggle **night**
-in the masthead for the after-hours theme (it also follows the system preference
-on first visit). Add `?still=1` to freeze ambient motion for screenshots or
-recording.
+| Time | On screen | Say |
+|---|---|---|
+| 0–10 s | Point to the offer. Press **Issue a demo bond** and mint one 100 ADA certificate. | “The certificate changes hands. Its unclaimed coupons and the principal claim follow it. Bondra lets a Cardano treasury fund those coupons upfront.” |
+| 10–28 s | Choose **View certificate**. When **Claim** appears, claim coupon 1. Press **Redeem 2.50 ADA**. | “This Simulation uses 100 ADA of principal and four 2.50 ADA coupons. The Holder claims and redeems the first coupon before the transfer.” |
+| 28–44 s | Press **Transfer to demo buyer**, **Sign the transfer**, then **View as Buyer**. Point to coupon 1 paid, coupons 2–4 locked and the 100 ADA principal claim. | “The Buyer now holds the certificate. The first coupon stays paid to the original Holder. The Buyer can claim the remaining 7.50 ADA as those coupons come due, plus 100 ADA at maturity.” |
+| 44–60 s | Open **View preprod receipts**. Show Open and Repay, then close on the pilot. | “On Cardano Preprod, our separate desk borrowed 50 ADA against 150 ADA of collateral. Repayment restored the 50 ADA to the pool at zero interest and returned all 150 ADA. We propose charging the sponsoring treasury for issuance and servicing. Next: one paid, capped treasury pilot.” |
 
-## The 60-second path (open with this)
+### Fallbacks
 
-1. **Overview** — point at the offer strip: **“100 ADA principal · four 2.50 ADA coupons”**
-   next to **Issue a demo bond**. "This is a bond desk, not a dashboard. The treasury
-   has already funded those coupons; the certificate carries them."
-2. **Mint bond** — press **Issue a demo bond**, keep 1 unit, press **Mint 1 certificate ·
-   100 ADA**. On success press **View certificate** (not Close). "CIP-113 asset at your
-   stake credential. The step lives in the asset name."
-3. **My certificates** — the new certificate is first, with **next in 15 s**. When
-   **Claim** appears, press it and close the modal. "Coupon c2.50 minted. It's a bearer
-   token whose *name is the amount*."
-4. **Redeem 2.50 ADA** — press the green **Redeem 2.50 ADA** on the held coupon row (or the
-   global button), then close. Wallet +2.50 ADA. "Burn-to-pay: the vault pays exactly what
-   the name says. No keeper, no oracle." The tear-and-drag tray stays as an optional flourish.
-5. **Transfer to demo buyer** — press **Transfer to demo buyer**, then **Sign the transfer**
-   in the docket. On success press **View as Buyer** (or use the banner). "The remaining
-   coupons and the principal claim moved with the certificate — that's what makes it a
-   bond you can sell." The Buyer view shows coupons 2–4 locked and the principal claim.
-6. **Graduate → Redeem principal** (optional, at maturity) — "At maturity the certificate
-   retires into a principal coupon; burn it for the 100 ADA."
+- **By 44 s, if the Buyer view has not appeared:** show [`docs/qa/fallback-buyer-holding.png`](docs/qa/fallback-buyer-holding.png). Say, “This is the captured Buyer view from the Simulation: coupon 1 paid, three coupons still to claim, and 100 ADA principal at maturity.”
+- **At 44 s, if the receipts cannot be opened promptly:** show [`docs/qa/fallback-preprod-receipts.png`](docs/qa/fallback-preprod-receipts.png). Say, “These are the historical Cardano Preprod desk receipts. The open used two pool inputs, 10 and 50 ADA. Repayment was 50 ADA at zero interest, and all 150 ADA collateral returned.” Finish with the paid pilot.
 
-## The 60-second opening (spoken, with the demo)
+Use buttons for the timed run. Dragging a coupon to the vault or dragging the certificate is optional. At maturity, the holder can choose **Graduate**, then **Redeem principal**, for the simulated 100 ADA principal payout.
 
-- **0–12 s · Mint:** “What if the right to the next ADA payment could change hands?
-  Bondra lets Cardano treasuries issue transferable certificates with coupons funded upfront.”
-- **12–28 s · Show the certificate:** “In this simulation, I lock 100 ADA and get a
-  certificate with four 2.50 ADA coupons. The treasury has already funded those payments.”
-- **28–44 s · Redeem, transfer, switch to Buyer:** “I redeem the first coupon. Now I hand
-  the certificate to the buyer. The remaining coupons and the right to principal at
-  maturity go with it.”
-- **44–60 s · Show proof and close:** “Separately, our loan desk opened and repaid a 50 ADA
-  loan on Cardano preprod. We propose charging the sponsor an issuance fee plus servicing.
-  Our next milestone is one paid, capped treasury pilot.”
+## Extended walkthrough · 90 seconds
 
-Fallback screenshots if the live demo stalls:
-`docs/qa/fallback-buyer-holding.png` (Buyer holding the certificate) and
-`docs/qa/fallback-preprod-receipts.png` (the preprod repayment receipt).
+1. **Loan docket · Simulation.** Open a loan with 300 ADA collateral and 100 ADA principal: 33.3% LTV against a 50% cap. Repay it. The pool receives principal plus accrued interest and the borrower gets the full collateral back. The bond reserve is separate.
+2. **Overdue position · Simulation.** Use **Liquidate** on the seeded overdue position. In the on-chain desk, liquidation is strictly after the deadline and requires the ability to burn the matching note. Debt is paid from the collateral; any surplus goes to the borrower. There is no keeper bounty, and the surplus can be zero.
+3. **Governance · Simulation.** Set interest to 150 bps, select **Propose update**, wait for the simulated countdown and choose **Apply now**. Show the updated offer for new loans. The on-chain desk snapshots the rate and term when a loan opens. The committed Preprod Settings instance uses one authorized key, a propose/apply pair and a configured delay of zero.
 
-## The extended path (90 more seconds)
+## Preprod receipts and board
 
-7. **Loan desk** — open a loan: 300 ADA collateral, 100 ADA borrowed, 33.3% LTV under
-   the 50% cap. Repay it; the pool gains principal + interest. "This grows the pool —
-   the coupons themselves are prefunded in the vault, so they never depend on borrower
-   demand."
-8. Liquidate the seeded desk position (deadline passed). "Keeper recovers the debt from
-   the collateral and the borrower gets only the remainder — the desk never seizes the
-   whole lock-up."
-9. **Governance** — set interest to 150 bps, **Propose update**, wait out the delay,
-   **Apply now**. Go back to Loan desk: the new rate is visible, and the coupon
-   coverage panel moves with it. "Two transactions,
-   enforced delay, no admin key inside the loan validators — only the Settings NFT
-   identity."
+- [Open · 150 ADA locked, 50 ADA borrowed](https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624)
+- [Repay · 50 ADA to the pool at zero interest, all 150 ADA collateral returned](https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee)
 
-## What to emphasise to judges
+From the repository root, `just frontend` serves <http://localhost:4173>. Choose **Live**, then **preprod board** to read Settings, pool ADA and open escrows without a wallet. These values can change after the recorded receipts. The host uses keyless Koios by default; `ui/.env.example` documents the optional server-side Blockfrost key.
 
-- **Reuse, not a fork.** The bond is the contracts-library's event-triggered asset
-  (vault, issuance, PLB custody, registry, Settings). Bondra adds a new Aiken
-  loan desk and the whole product surface around it.
-- **Self-referential hash trap avoided in public.** Pool and escrow live in one
-  datum-dispatched script because two scripts cannot each hold the other's hash as a
-  parameter. This is a real Cardano design constraint, documented in the spec.
-- **Fail-closed economics.** One-shot notes (seed UTxO), exact −1 burn on close,
-  exact debt settlement, LTV checked on both the mint and the pool side.
-- **Proven, not promised.** 25 Aiken checks (including exploit regressions) and an
-  11-test devnet CI run — 9 off-chain unit tests plus 2 Yaci end-to-end tests
-  (open → repay, paused lending rejected); the UI's live mode calls the same builders.
-- **Hardened after review.** Note identity pinned in the escrow datum; one escrow per tx
-  with datum+value from the same output; interest from the upper validity bound; rate/term
-  snapshotted at open; pause gates new risk only; liquidation recovers debt from collateral.
-  See `SECURITY.md`.
-- **Honest scope.** ADA-only collateral, no partial repay, no keeper bounty, beta/unaudited
-  library.
-- **Positioned against the market.** Cardano's DeFi assessment scores the ecosystem
-  51.3/100, with no shared vault standard and on-chain credit at 42.5. Bondra's
-  certificate is a standardized **transferable yield-bearing claim** — and the
-  coverage panel shows the real constraint (borrower demand; the largest lending
-  market runs at 1.0% utilization) rather than hiding it.
+The receipts establish the desk's open and repay transactions. The certificate walkthrough is simulated. The separate CIP-113 CLI lifecycle on Yaci is owner-reported; the CIP-113 bond core is not deployed on Preprod in this release. Browser signing and clean-profile note recovery have not been independently verified.
 
-## Judge map (criterion → artifact)
+## Product and protocol Q&A
 
-| Criterion | Where to look |
-|---|---|
-| Technical execution | `on-chain/validators/bondra.ak` (25 checks), `off-chain/src/loan.ts`, CI workflow with real Yaci devnet |
-| Innovation & real-world applicability | CIP-113 transferable claim + prefunded coupon rail; `README.md` "Why this, why now" and the 51.3/100 assessment |
-| Completion | Preprod identities + tx hashes in the README; `just frontend` one-command live mode; hosted demo |
-| Security | `SECURITY.md` review table; regression tests for each fixed exploit; paused exits test |
-| Tools | cardano-init first commit; contracts-library Settings + CIP-113 vault; blueprint + builders |
+**Who pays, and why now?** A treasury that already budgets holder incentives funds the coupon reserve and pays for issuance and servicing. In the pricing model, a 100,000 ADA series with a 6% term coupon needs a 6,000 ADA coupon reserve. A 50–100 bps issuance fee yields 500–1,000 ADA gross; servicing is quoted separately. The model tests the economics of one capped series, with no assumption of a liquid secondary market.
 
-## Screens
+**Where do payments come from?** The sponsoring treasury prefunds coupons and the depositor supplies principal. Desk interest stays in the pool. The prototype implements no desk-to-reserve remittance. The Simulation's 10% term coupon, the modeled 6% series and the observed zero-interest Preprod repayment describe different things.
 
-| Screen | What it shows |
-|---|---|
-| Overview | desk metrics, the BOND-4 instrument, coupon schedule, recent activity, desk health |
-| Mint bond | order ticket, total return, live certificate preview |
-| My bonds | per-bond coupon timeline (claimed / due / locked), redeem, transfer, graduate, principal |
-| Loan desk | pool metrics, LTV-checked open form, positions with repay/liquidate, fund pool |
-| Governance | current settings, pending proposal with countdown, propose/apply, script identities, invariants |
+**What moves when the certificate transfers?** The right to claim the remaining coupons and the principal at maturity moves to the new holder. A redeemed coupon stays paid. The simulated transfer changes the holder without settling a purchase price.
 
-## Judge Q&A (short answers)
+**Who can change the loan rules?** The desk reads the configured ContractsLibrary Settings reference. One authorized key controls propose/apply on the committed Preprod instance. Pause blocks new note minting and lending. Repay, settlement and liquidation remain subject to their own rules and still need readable Settings. Rate and term already recorded on a loan remain in force.
 
-**Why CIP-113?** It gives the certificate real custody semantics: holder-staked,
-programmable logic base, transferable, with the step encoded in the asset name. We
-inherit IOG's audited-in-progress logic instead of inventing a token standard.
+**What did Bondra build?** cardano-init provided the scaffold. ContractsLibrary provides CIP-113 vault and issuance, programmable custody and typed Settings. Bondra adds the Aiken loan desk and one-shot note policy, MeshJS desk builders, CLI, devnet scenarios and app. The required suite covers 25 Aiken checks, nine off-chain unit tests, one Yaci smoke test and two Yaci desk scenarios. ContractsLibrary 0.2.0 is beta and unaudited.
 
-**Where does yield come from?** The coupon reserve is prefunded by the issuer/sponsor,
-so coupons are covered by construction. Borrower interest grows the loan pool and can
-top the reserve up through governance; it is upside, not the payout source.
-
-**What stops a borrower walking away?** Overcollateralisation at open (LTV bound,
-enforced by both the note and the pool), a one-shot note pinned to the escrow datum, and
-a deadline after which anyone can liquidate. Liquidation recovers the debt from the
-collateral; the borrower keeps only the remainder.
-
-**What's the trust model?** No oracle, no admin key in the desk. The Settings
-instance can pause and change rates for *next* spends; every desk transaction takes
-it as a reference input, so its use is visible on chain.
-
-**What would you build next?** Multi-asset collateral with an oracle-priced LTV
-module, partial repay, a coupon marketplace, and a governance module for the Settings
-proposals (today propose/apply is the library's delay lifecycle).
-
-## Live mode & wallet connect
-
-`just frontend` → open http://localhost:4173 → **Live**. Without a wallet, use
-**preprod board** to read the live Settings, pool and loans; to transact, **connect wallet**. Any
-CIP-30 extension works (Eternl, Lace, Nami). The local preview proxies Koios
-(and Blockfrost, when a key is set) same-origin; the hosted GitHub Pages build
-is the simulated demo only.
-
-The masthead labels the hosted build **Simulation**; **View preprod receipts**
-opens the two real loan-desk transactions on any build, with the certificate
-walkthrough explicitly marked as simulated. The local preprod board is labelled
-**Preprod · read-only** and shows chain balances only, never mixing them with the
-simulated totals.
-
-## Live deployment (optional for the demo)
-
-`npx tsx src/cli.ts ui-config` writes `ui/public/deployment.json` from `.env`,
-`settings.json` and `bondra.json`. The file carries a same-origin provider path
-(`/koios` or `/blockfrost`), never a key: serve through `just frontend` so the
-proxy exists, restart the UI and pick **Live**, then connect a CIP-30 wallet.
-Everything in live mode builds the same transactions the CLI and the integration
-suite prove — Settings reads, pool funding, open/repay/liquidate, and settings
-propose → apply.
+**What comes next?** One paid, capped treasury pilot that measures fee revenue and the cost of issuance and servicing.

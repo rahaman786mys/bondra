@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { availableWallets, loadDeployment, LiveSession, type DeploymentFile, type LiveSnapshot } from "./lib/chain.js";
 import { demo, useDemo } from "./lib/demo.js";
@@ -27,6 +27,8 @@ export type LiveCtx = {
   deployment: DeploymentFile;
   session: LiveSession;
   snapshot: LiveSnapshot | null;
+  /** Reading the first snapshot or refreshing failed. */
+  error: string | null;
   refresh: () => Promise<void>;
 };
 
@@ -42,6 +44,19 @@ export default function App() {
   const liveState = useLive(deploymentState.deployment);
   const d = useDemo();
   const reduce = useStill();
+  const stageRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // AnimatePresence unmounts the previous screen before mounting the next,
+    // so wait out the 340 ms transition before focusing the new heading.
+    const id = window.setTimeout(() => {
+      const heading = stageRef.current?.querySelector<HTMLElement>("h1");
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+    }, 380);
+    return () => window.clearTimeout(id);
+  }, [tab]);
   const [theme, setTheme] = useState<"paper" | "night">(() => {
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem("bondra.theme");
@@ -67,6 +82,9 @@ export default function App() {
 
   const live = liveState.ctx;
   const activeMode = mode === "live" && live ? "live" : "demo";
+  // Screens only see the connected session in Live mode. Returning to
+  // Simulation must restore the local session and never touch the wallet.
+  const activeLive = activeMode === "live" ? live : null;
   const paused = activeMode === "live" ? live?.snapshot?.settings.paused ?? false : d.params.paused;
 
   return (
@@ -144,7 +162,7 @@ export default function App() {
 
       <div className="rail">bondra · fixed-term credit · cardano</div>
 
-      <main className="stage">
+      <main className="stage" ref={stageRef}>
         <AnimatePresence mode="wait">
           <motion.div
             key={tab}
@@ -153,11 +171,11 @@ export default function App() {
             exit={reduce ? undefined : { opacity: 0, y: -10 }}
             transition={{ duration: 0.34, ease: [0.22, 0.7, 0.2, 1] }}
           >
-            {tab === "overview" && <Overview go={setTab} live={live} demoState={d} />}
-            {tab === "deposit" && <Deposit live={live} demoState={d} go={setTab} />}
-            {tab === "bonds" && <Bonds live={live} demoState={d} go={setTab} />}
-            {tab === "loans" && <Loans live={live} demoState={d} />}
-            {tab === "governance" && <Governance live={live} demoState={d} />}
+            {tab === "overview" && <Overview go={setTab} live={activeLive} demoState={d} />}
+            {tab === "deposit" && <Deposit live={activeLive} demoState={d} go={setTab} />}
+            {tab === "bonds" && <Bonds live={activeLive} demoState={d} go={setTab} />}
+            {tab === "loans" && <Loans live={activeLive} demoState={d} />}
+            {tab === "governance" && <Governance live={activeLive} demoState={d} />}
           </motion.div>
         </AnimatePresence>
 
@@ -295,9 +313,11 @@ function useLive(deployment: DeploymentFile | null) {
     if (!session) return;
     try {
       const snapshot = await session.snapshot();
-      setCtx((c) => (c && c.session === session ? { ...c, snapshot } : c));
+      setCtx((c) => (c && c.session === session ? { ...c, snapshot, error: null } : c));
+      setError(null);
     } catch (e) {
       setError(msg(e));
+      setCtx((c) => (c && c.session === session ? { ...c, error: msg(e) } : c));
     }
   };
 
@@ -307,7 +327,7 @@ function useLive(deployment: DeploymentFile | null) {
     setError(null);
     try {
       const session = await LiveSession.connect(walletName, deployment);
-      const next: LiveCtx = { deployment, session, snapshot: null, refresh: () => refresh(session) };
+      const next: LiveCtx = { deployment, session, snapshot: null, error: null, refresh: () => refresh(session) };
       setCtx(next);
       const snapshot = await session.snapshot();
       setCtx({ ...next, snapshot });

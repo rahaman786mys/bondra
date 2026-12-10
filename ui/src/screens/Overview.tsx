@@ -19,14 +19,31 @@ export default function Overview({
   const liveMode = live !== null && live.snapshot !== null;
 
   const pool = liveMode ? Number(live!.snapshot!.pool) : demoState.pool;
-  const openLoans = demoState.loans.filter((l) => !l.repaidAt && !l.liquidatedAt);
-  const activeBonds = demoState.bonds.filter((b) => !b.principalRedeemed);
-  const principalOutstanding = activeBonds.length * UNIT_PRINCIPAL + openLoans.reduce((a, l) => a + l.principal, 0);
-  const tvl = pool + demoState.bondVault;
+  const params = liveMode ? live!.snapshot!.settings : demoState.params;
+  const openLoans = liveMode ? [] : demoState.loans.filter((l) => !l.repaidAt && !l.liquidatedAt);
+  const activeBonds = liveMode ? [] : demoState.bonds.filter((b) => !b.principalRedeemed);
+  const principalOutstanding = liveMode
+    ? live!.snapshot!.escrows.reduce((a, e) => a + Number(e.datum.principal), 0)
+    : activeBonds.length * UNIT_PRINCIPAL + openLoans.reduce((a, l) => a + l.principal, 0);
+  const tvl = liveMode ? pool : pool + demoState.bondVault;
   const paused = liveMode ? live!.snapshot!.settings.paused : demoState.params.paused;
   const couponTotal = COUPON_PER_STEP * BOND_STEPS;
   const termYieldBps = Math.round((couponTotal / UNIT_PRINCIPAL) * 10_000);
-  const nextMaturity = activeBonds.length > 0 ? Math.max(0, maturityOf(activeBonds[0]!, demoState.stepMs) - t) : 0;
+  const liveInterval = live?.session.deployment.interval ?? 10_000;
+  const nextMaturity = liveMode
+    ? live!.snapshot!.escrows.length > 0
+      ? Math.max(
+          0,
+          Math.min(
+            ...live!.snapshot!.escrows.map(
+              (e) => e.datum.openedAt + e.datum.termSteps * liveInterval,
+            ),
+          ) - t,
+        )
+      : 0
+    : activeBonds.length > 0
+      ? Math.max(0, maturityOf(activeBonds[0]!, demoState.stepMs) - t)
+      : 0;
 
   return (
     <>
@@ -169,23 +186,25 @@ export default function Overview({
         </div>
       </section>
 
-      {/* ————— ticker ————— */}
-      <div className="ticker" aria-hidden="true">
-        <div className="ticker-track">
-          {[0, 1].map((k) => (
-            <div key={k} style={{ display: "flex" }}>
-              <span className="ticker-item">protocol value <b>{ada(tvl, 0)} ADA</b></span>
-              <span className="ticker-item">pool <b>{ada(pool, 0)} ADA</b></span>
-              <span className="ticker-item">principal outstanding <b>{ada(principalOutstanding, 0)} ADA</b></span>
-              <span className="ticker-item">coupon <b>{ada(COUPON_PER_STEP)} ADA / step</b></span>
-              <span className="ticker-item">term yield <b className="up">{pct(termYieldBps, 1)}</b></span>
-              <span className="ticker-item">certificates <b>{activeBonds.length}</b></span>
-              <span className="ticker-item">settings <b>{pct(demoState.params.interestBpsPerStep)} / step</b></span>
-              <span className="ticker-item">next maturity <b>{nextMaturity ? countdown(nextMaturity) : "—"}</b></span>
-            </div>
-          ))}
+      {/* ————— ticker (simulation only: no mixed totals on Preprod) ————— */}
+      {!liveMode ? (
+        <div className="ticker" aria-hidden="true">
+          <div className="ticker-track">
+            {[0, 1].map((k) => (
+              <div key={k} style={{ display: "flex" }}>
+                <span className="ticker-item">protocol value <b>{ada(tvl, 0)} ADA</b></span>
+                <span className="ticker-item">pool <b>{ada(pool, 0)} ADA</b></span>
+                <span className="ticker-item">principal outstanding <b>{ada(principalOutstanding, 0)} ADA</b></span>
+                <span className="ticker-item">coupon <b>{ada(COUPON_PER_STEP)} ADA / step</b></span>
+                <span className="ticker-item">term yield <b className="up">{pct(termYieldBps, 1)}</b></span>
+                <span className="ticker-item">certificates <b>{activeBonds.length}</b></span>
+                <span className="ticker-item">settings <b>{pct(params.interestBpsPerStep)} / step</b></span>
+                <span className="ticker-item">next maturity <b>{nextMaturity ? countdown(nextMaturity) : "—"}</b></span>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* ————— figures ————— */}
       <Reveal>
@@ -213,21 +232,33 @@ export default function Overview({
           <div className="sheet">
             <div className="figure">
               <span className="figure-label">Certificates</span>
-              <span className="figure-value">
-                <AnimatedNumber value={activeBonds.length} />
-                <span className="unit">in circulation</span>
+              {liveMode ? (
+                <span className="figure-value">—<span className="unit">not read</span></span>
+              ) : (
+                <span className="figure-value">
+                  <AnimatedNumber value={activeBonds.length} />
+                  <span className="unit">in circulation</span>
+                </span>
+              )}
+              <span className="figure-sub">
+                {liveMode ? "bond reads are not enabled in this build" : `${ada(principalOutstanding, 0)} ADA principal`}
               </span>
-              <span className="figure-sub">{ada(principalOutstanding, 0)} ADA principal</span>
             </div>
           </div>
           <div className="sheet">
             <div className="figure">
               <span className="figure-label">Term yield</span>
-              <span className="figure-value">
-                <AnimatedNumber value={termYieldBps / 100} format={(n) => n.toFixed(1)} />
-                <span className="unit">% / term</span>
+              {liveMode ? (
+                <span className="figure-value">—<span className="unit">simulation only</span></span>
+              ) : (
+                <span className="figure-value">
+                  <AnimatedNumber value={termYieldBps / 100} format={(n) => n.toFixed(1)} />
+                  <span className="unit">% / term</span>
+                </span>
+              )}
+              <span className="figure-sub">
+                {liveMode ? "certificate terms are simulated" : `${BOND_STEPS} steps · ${ada(COUPON_PER_STEP)} ADA each`}
               </span>
-              <span className="figure-sub">{BOND_STEPS} steps · {ada(COUPON_PER_STEP)} ADA each</span>
             </div>
           </div>
         </div>
@@ -324,9 +355,9 @@ export default function Overview({
             </div>
             <table className="ledger">
               <tbody>
-                <tr><td className="dim">Interest per step</td><td className="num">{pct(demoState.params.interestBpsPerStep)}</td></tr>
-                <tr><td className="dim">Maximum LTV at open</td><td className="num">{pct(demoState.params.maxLtvBps, 0)}</td></tr>
-                <tr><td className="dim">Loan term</td><td className="num">{demoState.params.loanTermSteps} steps</td></tr>
+                <tr><td className="dim">Interest per step</td><td className="num">{pct(params.interestBpsPerStep)}</td></tr>
+                <tr><td className="dim">Maximum LTV at open</td><td className="num">{pct(params.maxLtvBps, 0)}</td></tr>
+                <tr><td className="dim">Loan term</td><td className="num">{params.loanTermSteps} steps</td></tr>
                 <tr><td className="dim">Next maturity</td><td className="num">{nextMaturity ? countdown(nextMaturity) : "—"}</td></tr>
                 <tr><td className="dim">Settlement asset</td><td className="num">ADA only</td></tr>
               </tbody>
