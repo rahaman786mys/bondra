@@ -36,6 +36,23 @@ if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Yaci's faucet intermittently answers 500 "Topup failed" — retry like the
+ * library's devnet tooling does. Without this, CI flakes on the first top-up.
+ */
+async function topup(provider: YaciProvider, address: string, ada: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await provider.addressTopup(address, ada);
+      return;
+    } catch (err) {
+      if (attempt >= 6) throw err;
+      console.warn(`[it] topup ${ada} failed (attempt ${attempt}); retrying`);
+      await wait(1500 * attempt);
+    }
+  }
+}
+
 async function signAndSubmit(built: BuiltTx): Promise<string> {
   await built.sign();
   await built.submit();
@@ -67,9 +84,9 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const address = await wallet.getChangeAddress();
 
     console.log("[it] wallet", address);
-    await provider.addressTopup(address, "10");
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    await topup(provider, address, "10");
+    await topup(provider, address, "10000");
+    await topup(provider, address, "10000");
     await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 1, 120, 2000);
     console.log("[it] funded");
 
@@ -146,9 +163,9 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     await wallet.init();
     const address = await wallet.getChangeAddress();
     console.log("[it] wallet", address);
-    await provider.addressTopup(address, "10");
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    await topup(provider, address, "10");
+    await topup(provider, address, "10000");
+    await topup(provider, address, "10000");
     await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 1, 120, 2000);
     console.log("[it] funded");
 
