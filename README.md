@@ -213,15 +213,31 @@ public chain data.
 
 ### Deployed scripts (preprod)
 
-> Addresses are produced by `npx tsx src/cli.ts status` after the preprod
-> Settings launch; the loan desk and note policy are parameterised by that
-> Settings instance.
+Deployed and exercised on Cardano **preprod** with a keyless Koios provider
+(`settings-init` → `fund-pool` → `open-loan` → `repay`). Addresses are derived
+from the Settings instance; the note policy is re-parameterised per loan.
 
 | Script | Address / Policy ID |
 |---|---|
-| Loan desk (spend) | `<to fill>` |
-| Settings (typed) | `<to fill>` |
-| Loan note (mint, per-loan params) | `<to fill>` |
+| Settings (typed) | policy `251f270b9f3759a8e978ad215523c96488cda03ca93e90f7d3994afb` · `addr_test1wqj37fctnum4n28f0zkjz4fre9jg3ndq8j5nay8h6wv547cyun3p7` |
+| Loan desk (spend) | `addr_test1wzcrtxcdcqtznvcur2zjdh34xnlm9g0egr6mnvucqzwpzfqdkyvmj` · hash `b0359b0dc01629b31c1a8526de3534ffb2a1f940f5b9b398009c1124` |
+| Loan note (mint, one-shot per loan) | example policy `d829b44d9b369d66c39beab6531b761da467e862446ee16d30f525a2` (token `loan-pre1`) |
+
+Preprod transactions (proof the desk runs on-chain):
+
+| Step | Tx |
+|---|---|
+| Launch Settings instance | `3716950663508a6b3b8b726b754ed4a9a3b4bf3d9f8cd48bd4d7b76efb3c20a6` |
+| Fund pool (100 + 200 ADA) | `e5465ac14a366a0e8c054996bc02e2246cfa8b7d82eff077196058ab44c431d2`, `7a5d02d677a0a8ab8262069b9cafd92295790b65cbb023436f8a5693aa4c11e3` |
+| Open loan (300 ADA collateral / 100 ADA borrowed) | `829ee90333b263af9c65b60e10caf5846c06f9cd579448d8bc476c1bb609ae48` |
+| Repay loan | `dd1b7e83b68f179906f84c85057da8bf9be76a2c77fb6d04ed61f622b80841fc` |
+
+The frontend is served against this deployment with a single command:
+
+```bash
+cp ui/.env.example ui/.env   # KOIOS_URL is keyless; a Blockfrost key also works
+just frontend                # http://localhost:4173 → Live → connect CIP-30 wallet
+```
 
 ## Security & status
 

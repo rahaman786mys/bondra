@@ -6,6 +6,7 @@ import {
   type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
+import { createKoiosProvider } from "bondra-off-chain";
 import {
   chainTime,
   LoanDesk,
@@ -30,6 +31,7 @@ export type DeploymentFile = {
   network: string;
   provider:
     | { kind: "blockfrost"; baseUrl?: string; projectId: string }
+    | { kind: "koios"; url: string }
     | { kind: "yaci"; url: string; adminUrl?: string };
   settings: SettingsDeployment;
   /** Bond coupon interval, POSIX ms — must equal the desk script parameter. */
@@ -57,6 +59,10 @@ export async function loadDeployment(): Promise<DeploymentFile | null> {
 export function makeProvider(dep: DeploymentFile): BondraProvider {
   if (dep.provider.kind === "yaci") {
     return new YaciProvider(dep.provider.url, dep.provider.adminUrl);
+  }
+  if (dep.provider.kind === "koios") {
+    // Koios rejects Mesh's axios client; the library wraps it with fetch.
+    return createKoiosProvider(dep.provider.url);
   }
   return new BlockfrostProvider(dep.provider.projectId);
 }

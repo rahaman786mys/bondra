@@ -3,15 +3,16 @@
  * Write ui/public/deployment.json for the preprod frontend.
  *
  * Inputs (ui/.env, then ../.env, then the process environment):
- *   BLOCKFROST_PROJECT_ID or DEMETER_API_KEY  — a preprod provider key (or a
- *                                               full Blockfrost-compatible URL)
- *   SETTINGS_FILE                             — the Settings deployment
+ *   KOIOS_URL                                 — keyless preprod endpoint
+ *                                               (recommended: https://preprod.koios.rest/api/v1)
+ *   or BLOCKFROST_PROJECT_ID / DEMETER_API_KEY — a preprod provider key or URL
+ *   SETTINGS_FILE                             — Settings deployment
  *                                               (default: ../off-chain/settings.json)
  *   BOND_FILE                                 — optional bond deployment
  *                                               (default: ../off-chain/bondra.json)
  *
- * Output (public, served at /deployment.json): the network, the provider key,
- * the Settings instance the desk is bound to, and the bond's coupon terms.
+ * Output (public, served at /deployment.json): the network, the provider, the
+ * Settings instance the desk is bound to, and the bond's coupon terms.
  * Never writes a mnemonic.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,14 +39,23 @@ loadEnvFile(resolve(uiRoot, ".env"));
 loadEnvFile(resolve(uiRoot, ".env.local"));
 loadEnvFile(resolve(repoRoot, ".env"));
 
+const koiosUrl = (process.env.KOIOS_URL ?? "").trim();
 const key = (
   process.env.BLOCKFROST_PROJECT_ID ??
   process.env.DEMETER_API_KEY ??
   ""
 ).trim();
-if (!key) {
+
+const provider = koiosUrl
+  ? { kind: "koios", url: koiosUrl }
+  : key
+    ? { kind: "blockfrost", projectId: key }
+    : null;
+
+if (!provider) {
   console.error(
-    "No preprod provider key. Copy ui/.env.example to ui/.env and set\n" +
+    "No preprod provider. Copy ui/.env.example to ui/.env and set either\n" +
+      "KOIOS_URL (keyless, e.g. https://preprod.koios.rest/api/v1) or\n" +
       "BLOCKFROST_PROJECT_ID (a preprod project id, or a full Blockfrost-compatible URL).",
   );
   process.exit(1);
@@ -57,7 +67,7 @@ if (!existsSync(settingsPath)) {
     `No Settings deployment at ${settingsPath}.\n` +
       "Launch one on preprod first:\n" +
       "  cd off-chain && npx tsx src/cli.ts settings-init 0\n" +
-      "(needs CARDANO_NETWORK=preprod, a provider key and a funded preprod MNEMONIC)",
+      "(needs CARDANO_NETWORK=preprod, a provider and a funded preprod MNEMONIC)",
   );
   process.exit(1);
 }
@@ -77,9 +87,6 @@ if (existsSync(bondPath)) {
   }
 }
 
-// A bare key becomes a Blockfrost preprod project id; a URL passes through.
-const provider = { kind: "blockfrost", projectId: key };
-
 const deployment = {
   network: "preprod",
   provider,
@@ -94,5 +101,5 @@ writeFileSync(target, `${JSON.stringify(deployment, null, 2)}\n`);
 console.log(`wrote ${target}`);
 console.log(`  network:  preprod`);
 console.log(`  settings: ${settings.seedUtxo?.txHash ?? "?"}#${settings.seedUtxo?.outputIndex ?? "?"}`);
-console.log(`  provider: ${key.startsWith("http") ? key.replace(/\/[^/]+$/, "/…") : "(project id)"}`);
-console.log("  no secret is written; the key stays in ui/.env (gitignored).");
+console.log(`  provider: ${provider.kind}${provider.kind === "koios" ? " (keyless)" : ""}`);
+console.log("  no secret is written; keys stay in ui/.env (gitignored).");

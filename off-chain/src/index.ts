@@ -11,3 +11,4 @@ export * from "./contract.js";
 export * from "./settings.js";
 export * from "./loan.js";
 export * from "./bond.js";
+export * from "./koios.js";

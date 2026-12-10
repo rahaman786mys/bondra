@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
@@ -15,6 +16,7 @@ import { LoanDesk } from "./loan.js";
 import type { Bond, BondConfig, CoreConfig, CoreDeployment } from "@contracts-library/meshjs";
 import { applyBond, scriptAddressOf, scriptHashOf } from "@contracts-library/meshjs";
 import { applyCoreScripts } from "./cip113/scripts.js";
+import { createKoiosProvider } from "./koios.js";
 import { issuanceMintCompiledCode } from "./cip113/blueprint.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
@@ -40,10 +42,11 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
+  | { kind: "koios"; url: string; token?: string }
   | { kind: "blockfrost"; url: string };
 
 export type BondraEnv = {
@@ -78,14 +81,19 @@ export function loadEnv(
   const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
+  const koiosUrl = (process.env.KOIOS_URL ?? "").trim();
+  const koiosToken = (process.env.KOIOS_TOKEN ?? "").trim();
 
   const missing: string[] = [];
   if (!(network in NETWORK_IDS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
+  // The connection seam: a local devnet (INDEXER_URL) wins, then a keyless
+  // Koios endpoint, then Demeter/Blockfrost.
   let provider: ProviderConfig;
-  if (indexerUrl) {
+  if (koiosUrl) {
+    provider = { kind: "koios", url: koiosUrl, token: koiosToken || undefined };
+  } else if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
@@ -119,6 +127,11 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
+  }
+  if (config.kind === "koios") {
+    // Keyless public endpoint (rate-limited), with a fetch transport because
+    // Koios rejects Mesh's axios client.
+    return createKoiosProvider(config.url);
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);

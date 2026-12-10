@@ -242,7 +242,11 @@ export class LoanDesk {
 
     const borrower = this.borrowerKeyHash(changeAddress);
     const now = await chainTime(this.provider);
-    const validUntil = slotStart(this.builder, now + 60_000);
+    // A generous upper bound: evaluation against a public provider can take
+    // tens of seconds, and an expired validity range is rejected by the node.
+    // opened_at = validUntil, so the interest clock starts at the slot the tx
+    // lands in, never earlier.
+    const validUntil = slotStart(this.builder, now + 180_000);
     const datum: LoanEscrowDatum = {
       borrower,
       tokenName: tokenNameHex,
