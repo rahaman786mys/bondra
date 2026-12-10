@@ -4,10 +4,15 @@
 _install:
     @[ -d node_modules ] || npm install --no-audit --no-fund
 
-build: _install
+# The off-chain package's dist/ is not committed: build it (and the blueprint it
+# bundles) before type-checking or bundling the UI.
+_offchain:
+    @just -f ../off-chain/Justfile build
+
+build: _install _offchain
     @npm run --silent build
 
-dev: _install
+dev: _install _offchain
     @npm run dev
 
 preview: _install
@@ -16,7 +21,7 @@ preview: _install
 # Serve the frontend against preprod with one command. Writes
 # public/deployment.json from ui/.env (provider key) + the off-chain Settings
 # deployment, builds, then previews on 0.0.0.0:4173.
-frontend: _install
+frontend: _install _offchain
     @node scripts/preprod-config.mjs
     @npm run --silent build
     @npm run preview -- --host 0.0.0.0 --port 4173
