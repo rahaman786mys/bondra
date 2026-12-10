@@ -33,12 +33,28 @@ Cardano's DeFi ecosystem scores **51.3 / 100** against cross-chain benchmarks (C
 assessment, December 2026; 25 categories, tier-weighted). Two findings shape Bondra:
 
 - **No shared vault standard** — there is no ERC-4626 analogue, so yield-bearing claims are
-  bespoke per protocol and not portable. Bondra's certificate is a *standardized, transferable
+  bespoke per protocol and not portable. Bondra's certificate is a *standardised, transferable
   yield-bearing claim* (CIP-113), redeemable by whoever holds it.
-- **On-chain credit and RWA score 42.5, yield vaults 36.3** — while the largest lending market
-  runs at **1.0% utilization**, where borrower demand, not supply, is the binding constraint.
-  That is why the desk's coupon-coverage panel is honest about the gap: interest has to be earned
-  from borrowers, and the vault carries a reserve.
+- **On-chain credit and RWA score 42.5, yield vaults 36.3** — and the largest lending market runs
+  at **1.0% utilisation**, where borrower demand, not supply, is the binding constraint. Bondra
+  therefore starts with a **prefunded, issuer-sponsored bond** (the coupons do not depend on loan
+  demand), and treats the loan desk as a separate, experimental credit venue.
+
+## Business model
+
+Bondra is an **issuance rail**, not a promise that lending interest pays coupons:
+
+- **Who pays first:** a Cardano DAO/protocol treasury that already budgets holder incentives
+  sponsors a capped bond series and **prefunds its coupon reserve**. Bondra charges an issuance
+  and servicing fee (pricing hypothesis: 50–100 bps of the raise, quoted separately from network
+  costs).
+- **Who buys:** treasuries and ADA holders wanting fixed-term yield **with an exit** — the
+  certificate is transferable before maturity, unlike a locked vault receipt.
+- **Who borrows:** SPOs/DReps/treasury operations needing short ADA liquidity without selling
+  stake. Interest accrues to the pool; governance can use it to top the reserve up.
+- **Why the numbers can close:** the reserve is funded upfront, so coupons are covered by
+  construction. The loan desk's spread is upside, not the payout source. A break-even view of the
+  desk (coupon 6%/term vs borrower 300 bps/step + origination) is in the pitch deck.
 
 ## What it does
 
@@ -174,16 +190,33 @@ documented by [`ui/public/deployment.example.json`](ui/public/deployment.example
 
 | Layer | Evidence |
 |---|---|
-| On-chain loan desk | `aiken check`: **19 checks, 0 errors** — mint/lend, repay settlement, pause gates, LTV bound, deadline liquidation, plus raw-`Data` cast probes |
-| On-chain ↔ off-chain | Yaci DevKit integration: **11/11** — Settings launch, fund pool, open loan, repay, paused lending rejected |
+| On-chain loan desk | `aiken check`: **25 checks, 0 errors** — pin-and-bind loan identity, decoy-output rejection, upper-bound interest, snapshot rate/term, liquidation recovery, pause/exits, plus raw-`Data` cast probes |
+| On-chain ↔ off-chain | Yaci DevKit integration: **11/11** — Settings launch, fund pool (fragmented pool), open loan, repay, paused lending rejected |
+| Preprod | Hardened desk deployed and exercised on public preprod: open `3ad9c209…`, repay `05c93b5f…` (identities above) |
 | Bond (CIP-113) | Full CLI flow on Yaci DevKit: **settings-init → core-init → bond-init → deposit → claim → redeem coupon → graduate → redeem principal → ui-config**, all confirmed on chain (`logs/bondra-cli-demo.log`). The library's e2e suite proves the same parts upstream; this proves Bondra's wiring |
-| UI | Vite production build; full demo lifecycle walked in a browser; live mode wired to the same builders |
+| UI | Vite production build; full demo lifecycle walked in a browser; read-only preprod board; live mode wired to the same builders |
 
-The protocol specification, invariants (L1–L7) and threat model live in
+The protocol specification, invariants (L1–L9) and threat model live in
 [`spec/bondra.md`](spec/bondra.md). Known limits are listed there too: no partial
-repay, ADA-only collateral, Settings pause blocks settlement until unpaused,
-interest uses the rate current **at close** (disclosed; every spend reads the
-Settings reference input).
+repay, ADA-only collateral, no keeper bounty, and a beta/unaudited library.
+
+### Security hardening
+
+The desk was reviewed against a set of concrete attack ideas and each fix has a
+regression test in `on-chain/validators/bondra.ak` (see
+[`SECURITY.md`](SECURITY.md) for the review table):
+
+- note identity is pinned to `(note_policy, token_name)` in the escrow datum;
+- exactly one escrow output/input per transaction, and its datum and value are
+  read from the same output at the desk address (kills decoy-output attacks);
+- interest is computed from the transaction's **upper** validity bound, with a
+  finite bound required, and `opened_at` must lie inside the open tx's range;
+- rate and term are snapshotted at open, so Settings updates cannot reprice a
+  live loan; Settings LTV must be in `1..10_000` bps;
+- pause gates **new risk only** (`Mint`/`Lend`); repay, settlement and
+  liquidation always work;
+- liquidation recovers the debt **from the collateral** and returns the
+  remainder to the borrower (the open-time bound guarantees debt ≤ collateral).
 
 ## Settings lifecycle
 
@@ -258,17 +291,17 @@ from the Settings instance; the note policy is re-parameterised per loan.
 | Script | Address / Policy ID |
 |---|---|
 | Settings (typed) | policy `251f270b9f3759a8e978ad215523c96488cda03ca93e90f7d3994afb` · `addr_test1wqj37fctnum4n28f0zkjz4fre9jg3ndq8j5nay8h6wv547cyun3p7` |
-| Loan desk (spend) | `addr_test1wzcrtxcdcqtznvcur2zjdh34xnlm9g0egr6mnvucqzwpzfqdkyvmj` · hash `b0359b0dc01629b31c1a8526de3534ffb2a1f940f5b9b398009c1124` |
-| Loan note (mint, one-shot per loan) | example policy `d829b44d9b369d66c39beab6531b761da467e862446ee16d30f525a2` (token `loan-pre1`) |
+| Loan desk (spend, hardened) | `addr_test1wzpa4p59qf8dz7jq7r3m0g8mjzv5d40u87hdmwvss2mg8ccjez950` · hash `83da8685024ed17a40f0e3b7a0fb909946d5fc3faeddb99082b683e3` |
+| Loan note (mint, one-shot per loan) | example policy `3e7c6becc3c600e983101b99c94ec653464b3f0a7ac359a11502f8d0` (token `loan-pre1`) |
 
-Preprod transactions (proof the desk runs on-chain):
+Preprod transactions (proof the hardened desk runs on-chain):
 
 | Step | Tx |
 |---|---|
 | Launch Settings instance | `3716950663508a6b3b8b726b754ed4a9a3b4bf3d9f8cd48bd4d7b76efb3c20a6` |
-| Fund pool (100 + 200 ADA) | `e5465ac14a366a0e8c054996bc02e2246cfa8b7d82eff077196058ab44c431d2`, `7a5d02d677a0a8ab8262069b9cafd92295790b65cbb023436f8a5693aa4c11e3` |
-| Open loan (300 ADA collateral / 100 ADA borrowed) | `829ee90333b263af9c65b60e10caf5846c06f9cd579448d8bc476c1bb609ae48` |
-| Repay loan | `dd1b7e83b68f179906f84c85057da8bf9be76a2c77fb6d04ed61f622b80841fc` |
+| Fund the hardened pool | `bb12aa83aed1465ee8f5065c1813573feddfdc826324b03ac305e03a57635394` |
+| Open loan (150 ADA collateral / 50 ADA borrowed) | `3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624` |
+| Repay loan | `05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee` |
 
 The frontend is served against this deployment with a single command:
 
@@ -277,9 +310,32 @@ cp ui/.env.example ui/.env   # KOIOS_URL is keyless; a Blockfrost key also works
 just frontend                # http://localhost:4173 → Live → connect CIP-30 wallet
 ```
 
+## Pre-existing open source
+
+Bondra is built on, and clearly identifies, the following pre-existing work. Only
+Bondra's own additions are claimed as new for the hackathon:
+
+| Component | Role | Licence / source |
+|---|---|---|
+| cardano-init | Repo scaffold; the **first commit** is its generated project | Apache-2.0 · input-output-hk/cardano-init |
+| contracts-library (Aiken + MeshJS) | CIP-113 event-triggered bond (vault, issuance, PLB custody, registry), typed Settings, MeshJS builders | Apache-2.0 · input-output-hk/contracts-library (beta) |
+| CIP-113 programmable tokens | Core scripts vendored from the library's e2e deployment tooling (`off-chain/src/cip113/`) | Apache-2.0 · cardano-foundation/cip113-programmable-tokens |
+| MeshJS | Transaction building (`@meshsdk/core 2.0.1`) | Apache-2.0 |
+| Fraunces / IBM Plex | Web typography (Google Fonts) | SIL OFL |
+
+**Provenance:** the repository was created at 13:45 UTC on 10 Dec 2026 (after
+the 12:00 UTC kickoff), public from the start; its first commit `498514c` is the
+unmodified cardano-init scaffold. All Bondra work is in later commits.
+
+**Bondra's own additions:** `loan_desk` + `loan_note` validators, the escrow
+datum and identity rules, the Settings envelope/interest/LTV math, MeshJS loan
+builders, CLI, devnet proof scripts, and the web app.
+
 ## Security & status
 
-This is a hackathon prototype. The contracts-library is **beta and unaudited**; the
-loan desk has unit tests and a devnet integration suite but no third-party audit.
-The demo mode is simulated and moves no funds. Script hashes must be re-derived
-after any version bump. Do not deploy with real value without an audit.
+This is a hackathon prototype. The contracts-library is **beta and unaudited**;
+the loan desk has 25 unit checks, a devnet integration suite, a preprod run, and
+the hardening described in [`SECURITY.md`](SECURITY.md), but **no third-party
+audit**. The demo mode is simulated and moves no funds. Script hashes must be
+re-derived after any version bump. Do not deploy with real value without an
+audit.

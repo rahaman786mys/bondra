@@ -124,7 +124,13 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const notePolicyId = resolveScriptHash(noteScript, "V3");
 
     console.log("[it] opening loan");
-    const open = await loan.openLoan({ tokenName: "loan1", collateral: 2_000_000n, principal: 1_000_000n });
+    const state = await settings.read();
+    const open = await loan.openLoan({
+      tokenName: "loan1",
+      collateral: 2_000_000n,
+      principal: 1_000_000n,
+      settings: state,
+    });
     await waitForTx(provider, await signAndSubmit(open));
     const unit = notePolicyId + tokenHex;
     expect(await loan.noteUtxoAt(address, unit)).toBeDefined();
@@ -134,13 +140,11 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
 
     console.log("[it] loan open confirmed; repaying");
     // Repay immediately (0 steps elapsed -> debt == principal).
-    const state = await settings.read();
     const repay = await loan.repayLoan({
       escrowUtxo: escrow!.utxo,
       datum: escrow!.datum,
       noteScript,
       notePolicyId,
-      settings: state,
     });
     await waitForTx(provider, await signAndSubmit(repay));
 
@@ -184,7 +188,12 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     await waitForTx(provider, await signAndSubmit(await loan.fundPool(100_000_000n)));
 
     await expect(
-      loan.openLoan({ tokenName: "loanX", collateral: 2_000_000n, principal: 1_000_000n }),
+      loan.openLoan({
+        tokenName: "loanX",
+        collateral: 2_000_000n,
+        principal: 1_000_000n,
+        settings: await settings.read(),
+      }),
     ).rejects.toThrow();
   }, 1_800_000);
 });

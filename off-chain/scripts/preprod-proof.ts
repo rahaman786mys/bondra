@@ -54,8 +54,13 @@ console.log(`note policy id:   ${note.notePolicyId}`);
 console.log(`unit:             ${note.unit}`);
 
 console.log("");
-console.log("=== opening a loan (300 ADA collateral / 100 ADA principal) ===");
-const open = await loan.openLoan({ tokenName, collateral: 300_000_000n, principal: 100_000_000n });
+console.log("=== opening a loan (150 ADA collateral / 50 ADA principal) ===");
+const open = await loan.openLoan({
+  tokenName,
+  collateral: 150_000_000n,
+  principal: 50_000_000n,
+  settings: await settings.read(),
+});
 await open.sign();
 await open.submit();
 await waitForTx(provider, open.txHash, address);

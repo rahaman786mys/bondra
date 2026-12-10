@@ -51,11 +51,12 @@ recording.
 ## The extended path (90 more seconds)
 
 7. **Loan desk** — open a loan: 300 ADA collateral, 100 ADA borrowed, 33.3% LTV under
-   the 50% cap. Repay it; the pool gains principal + interest. "This is where coupon
-   yield comes from."
-8. Liquidate the seeded desk position (deadline passed). "Keeper settles the debt and
-   the collateral goes back to the borrower — on an ADA-only desk liquidation never
-   seizes the lock-up."
+   the 50% cap. Repay it; the pool gains principal + interest. "This grows the pool —
+   the coupons themselves are prefunded in the vault, so they never depend on borrower
+   demand."
+8. Liquidate the seeded desk position (deadline passed). "Keeper recovers the debt from
+   the collateral and the borrower gets only the remainder — the desk never seizes the
+   whole lock-up."
 9. **Governance** — set interest to 150 bps, **Propose update**, wait out the delay,
    **Apply now**. Go back to Loan desk: the new rate is visible, and the coupon
    coverage panel moves with it. "Two transactions,
@@ -72,15 +73,29 @@ recording.
   parameter. This is a real Cardano design constraint, documented in the spec.
 - **Fail-closed economics.** One-shot notes (seed UTxO), exact −1 burn on close,
   exact debt settlement, LTV checked on both the mint and the pool side.
-- **Proven, not promised.** 19 Aiken checks, 11/11 Yaci devnet integration
+- **Proven, not promised.** 25 Aiken checks (including exploit regressions), 11/11 Yaci devnet integration
   (open → repay → pause), real builds; the UI's live mode calls the same builders.
-- **Honest scope.** Spec lists the limits: ADA-only collateral, no partial repay,
-  interest uses the close-time Settings rate, pause blocks settlement until unpaused.
+- **Hardened after review.** Note identity pinned in the escrow datum; one escrow per tx
+  with datum+value from the same output; interest from the upper validity bound; rate/term
+  snapshotted at open; pause gates new risk only; liquidation recovers debt from collateral.
+  See `SECURITY.md`.
+- **Honest scope.** ADA-only collateral, no partial repay, no keeper bounty, beta/unaudited
+  library.
 - **Positioned against the market.** Cardano's DeFi assessment scores the ecosystem
   51.3/100, with no shared vault standard and on-chain credit at 42.5. Bondra's
   certificate is a standardized **transferable yield-bearing claim** — and the
   coverage panel shows the real constraint (borrower demand; the largest lending
   market runs at 1.0% utilization) rather than hiding it.
+
+## Judge map (criterion → artifact)
+
+| Criterion | Where to look |
+|---|---|
+| Technical execution | `on-chain/validators/bondra.ak` (25 checks), `off-chain/src/loan.ts`, CI workflow with real Yaci devnet |
+| Innovation & real-world applicability | CIP-113 transferable claim + prefunded coupon rail; `README.md` "Why this, why now" and the 51.3/100 assessment |
+| Completion | Preprod identities + tx hashes in the README; `just frontend` one-command live mode; hosted demo |
+| Security | `SECURITY.md` review table; regression tests for each fixed exploit; paused exits test |
+| Tools | cardano-init first commit; contracts-library Settings + CIP-113 vault; blueprint + builders |
 
 ## Screens
 
@@ -98,13 +113,14 @@ recording.
 programmable logic base, transferable, with the step encoded in the asset name. We
 inherit IOG's audited-in-progress logic instead of inventing a token standard.
 
-**Where does yield come from?** Borrower interest: linear per coupon step, settled
-into the pool on close. Coupon terms are baked per vault at deploy time.
+**Where does yield come from?** The coupon reserve is prefunded by the issuer/sponsor,
+so coupons are covered by construction. Borrower interest grows the loan pool and can
+top the reserve up through governance; it is upside, not the payout source.
 
-**What stops a borrower walking away?** Overcollateralization at open (LTV bound,
-enforced twice), a one-shot note, and a deadline after which anyone can liquidate.
-On this desk liquidation returns collateral — the incentive to repay is keeping the
-position usable, and the debt is always settled from the pool.
+**What stops a borrower walking away?** Overcollateralisation at open (LTV bound,
+enforced by both the note and the pool), a one-shot note pinned to the escrow datum, and
+a deadline after which anyone can liquidate. Liquidation recovers the debt from the
+collateral; the borrower keeps only the remainder.
 
 **What's the trust model?** No oracle, no admin key in the desk. The Settings
 instance can pause and change rates for *next* spends; every desk transaction takes

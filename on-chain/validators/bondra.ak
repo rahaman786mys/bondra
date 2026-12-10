@@ -1,11 +1,11 @@
 use aiken/builtin.{un_constr_data}
 use aiken/collection/dict
 use aiken/collection/list
-use aiken/interval.{Finite, after, is_entirely_after}
+use aiken/interval.{Finite, between, is_entirely_after}
 use cardano/address.{Address, Script, VerificationKey}
 use cardano/assets.{
   AssetName, Assets, PolicyId, from_asset, from_lovelace, lovelace_of,
-  quantity_of, to_pairs, tokens as assets_tokens_of,
+  quantity_of, tokens as assets_tokens_of,
 }
 use contracts_library/settings/types.{SettingsDatum}
 use cardano/transaction.{
@@ -20,32 +20,34 @@ use protocol_settings
 
 // Bondra loan desk — see ../spec/bondra.md for the full specification.
 //
-// Two validators, all loan-desk value movement gated by the
-// contracts-library Settings instance (read as a reference input via
-// `protocol_settings.read`):
-//
 //   * `loan_desk` — one script for the pool and every escrow, dispatched by
-//     datum. Pool UTxOs carry the `PoolDatum` datum; escrow UTxOs carry a
-//     `LoanEscrowDatum`. Sharing one address lets each branch identify the
-//     other side by its own input's address (extracted from `own_input`),
-//     so no script-hash parameter is ever self-referential. Pool actions:
-//     `Lend` (open: pool loses exactly the principal, escrow created, note
-//     minted) and `Settle` (close: pool gains exactly the debt, note
-//     burned). Escrow actions: `Repay` (borrower-signed) and `Liquidate`
-//     (after the deadline). Both escrow paths return collateral to the
-//     datum's borrower payment credential.
-//   * `loan_note` — one-shot minting policy per loan. Minting requires
-//     spending the parameterised seed UTxO, a live protocol, and a sound
-//     escrow output at the desk address in the same transaction; burning
-//     is always allowed (exactly -1).
+//     datum. Pool UTxOs carry `PoolDatum`; escrows carry `LoanEscrowDatum`.
+//     Sharing one address lets each branch identify the other side by its own
+//     input's address, so no script-hash parameter is self-referential.
+//   * `loan_note` — one-shot minting policy per loan (seed UTxO + desk hash +
+//     Settings identity). Mint requires a live protocol and a sound escrow
+//     output at the desk; burn is always exactly -1.
+//
+// Security invariants (spec L1–L9):
+//   * A loan is identified by (note_policy, token_name) stored in the escrow
+//     datum; burns are pinned to that policy, so a look-alike token cannot
+//     close someone else's loan.
+//   * Exactly one escrow UTxO may be created or spent per transaction, and its
+//     datum and value are read from the same output at the desk address.
+//   * Interest uses the transaction's *upper* validity bound (the lower bound
+//     can be backdated); rate/term are snapshotted at open so Settings changes
+//     cannot reprice a live loan.
+//   * `opened_at` must lie inside the open transaction's finite validity range.
+//   * Pause stops new risk (mint/lend) only; repay, settlement and liquidation
+//     always remain available.
+//   * Liquidation recovers the debt from the collateral and returns the
+//     remainder; the open-time bound guarantees debt never exceeds collateral.
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-/// Inline datum of every loan-desk UTxO. The variant selects the role:
-/// `PoolDatum` UTxOs are lending-pool funds; `LoanEscrowDatum` UTxOs lock
-/// one borrower's collateral.
+/// Inline datum of every loan-desk UTxO.
 pub type DeskDatum {
   PoolDatum
   LoanEscrowDatum {
@@ -53,25 +55,26 @@ pub type DeskDatum {
     borrower: ByteArray,
     /// The loan-note asset name (token name of the note NFT).
     token_name: ByteArray,
+    /// The loan-note policy id this loan is bound to (pinned at open).
+    note_policy: PolicyId,
     /// Amount borrowed from the pool, in lovelace.
     principal: Int,
     /// Collateral locked in the escrow, in lovelace.
     collateral: Int,
     /// POSIX ms at open. Interest steps and the deadline derive from it.
     opened_at: Int,
+    /// Settings rate snapshotted at open (basis points per coupon step).
+    rate_bps: Int,
+    /// Settings term snapshotted at open (coupon steps).
+    term_steps: Int,
   }
 }
 
 /// Redeemer for the loan-desk spend (pool and escrow branches).
 pub type DeskAction {
-  /// Escrow branch: borrower repays; pool settles in the same tx.
   Repay
-  /// Escrow branch: deadline passed; anyone holding the note settles.
   Liquidate
-  /// Pool branch: settle a close — note burned, pool gains the debt.
   Settle { note_policy: PolicyId, note_name: ByteArray }
-  /// Pool branch: open a loan — note minted, escrow created, pool pays
-  /// out exactly the principal.
   Lend { note_policy: PolicyId, note_name: ByteArray }
 }
 
@@ -96,57 +99,72 @@ fn expect_single(mint: Assets, policy_id: PolicyId) -> (AssetName, Int) {
   (asset_name, amount)
 }
 
-/// Steps elapsed since `opened_at` at the transaction's validity lower
-/// bound, capped at `term_steps`. Returns 0 without a finite lower bound
-/// (builders always set one; the deadline check guards liquidation).
-fn steps_elapsed(
-  tx: Transaction,
-  opened_at: Int,
-  interval: Int,
-  term_steps: Int,
-) -> Int {
+/// Interest steps at the transaction's **upper** validity bound, capped at the
+/// loan term. The upper bound must be finite: a payer cannot lower it below
+/// the current time (the node would reject the transaction), so accrued
+/// interest cannot be understated.
+fn steps_elapsed(tx: Transaction, opened_at: Int, interval: Int, term_steps: Int) -> Int {
   let Transaction { validity_range, .. } = tx
-  when validity_range.lower_bound.bound_type is {
-    Finite(lower) ->
-      if lower <= opened_at { 0 } else {
-        let steps = (lower - opened_at) / interval
-        if steps > term_steps { term_steps } else { steps }
-      }
-    _ -> 0
+  expect Finite(upper) = validity_range.upper_bound.bound_type
+  if upper <= opened_at {
+    0
+  } else {
+    let steps = (upper - opened_at) / interval
+    if steps > term_steps { term_steps } else { steps }
   }
 }
 
-/// The datum of a desk UTxO, or None if it carries no inline datum (or a
-/// datum that is not a `DeskDatum`). Builders only ever attach DeskDatums
-/// at the desk address.
+/// The deadline in POSIX ms.
+fn deadline(opened_at: Int, interval: Int, term_steps: Int) -> Int {
+  opened_at + term_steps * interval
+}
+
+/// True iff `opened_at` lies inside the transaction's finite validity range,
+/// so a builder cannot claim a far-future start that never accrues interest.
+fn opened_at_in_range(tx: Transaction, opened_at: Int) -> Bool {
+  let Transaction { validity_range, .. } = tx
+  when validity_range.lower_bound.bound_type is {
+    Finite(lower) ->
+      when validity_range.upper_bound.bound_type is {
+        Finite(upper) -> lower <= opened_at && opened_at <= upper
+        _ -> False
+      }
+    _ -> False
+  }
+}
+
+/// The datum of a desk UTxO, or None. `expect` on the empty-field constructor
+/// (PoolDatum) tails an empty field list and traps on-chain, so decode by
+/// constructor index: ctor 0 is PoolDatum, ctor 1 has eight known fields.
 fn desk_datum_of(output: Output) -> Option<DeskDatum> {
   when output.datum is {
     InlineDatum(data) -> {
-      // Aiken `expect` on an empty-field constructor (PoolDatum) tails the
-      // unchecked field list inside the cast, which traps on-chain when
-      // this runs over foreign outputs (e.g. the borrower's own collateral
-      // return). Mirror the constructor index by hand instead: ctor 0 is
-      // PoolDatum, ctor 1 is LoanEscrowDatum with five known fields.
       let constr = un_constr_data(data)
       let constr_index = constr.1st
       let fields = constr.2nd
       when constr_index is {
         0 -> Some(PoolDatum)
         1 -> {
-          expect [borrower, token_name, principal, collateral, opened_at] =
+          expect [borrower, token_name, note_policy, principal, collateral, opened_at, rate_bps, term_steps] =
             fields
           expect borrower: ByteArray = borrower
           expect token_name: ByteArray = token_name
+          expect note_policy: ByteArray = note_policy
           expect principal: Int = principal
           expect collateral: Int = collateral
           expect opened_at: Int = opened_at
+          expect rate_bps: Int = rate_bps
+          expect term_steps: Int = term_steps
           Some(
             LoanEscrowDatum {
               borrower,
               token_name,
+              note_policy,
               principal,
               collateral,
               opened_at,
+              rate_bps,
+              term_steps,
             },
           )
         }
@@ -164,72 +182,73 @@ fn is_pool_datum(datum: DeskDatum) -> Bool {
   }
 }
 
-/// Lovelace held in `items` at script `hash` carrying a `PoolDatum`.
+/// Every escrow UTxO at the desk address `hash`, with its decoded datum.
+/// Address is checked first: a malformed UTxO elsewhere never aborts the scan
+/// and cannot masquerade as an escrow.
+fn escrows_at(outputs: List<Output>, hash: ByteArray) -> List<(Output, DeskDatum)> {
+  list.filter_map(
+    outputs,
+    fn(out) {
+      when out.address.payment_credential is {
+        Script(h) ->
+          if h == hash {
+            when desk_datum_of(out) is {
+              Some(datum) ->
+                when datum is {
+                  LoanEscrowDatum { .. } -> Some((out, datum))
+                  _ -> None
+                }
+              None -> None
+            }
+          } else {
+            None
+          }
+        _ -> None
+      }
+    },
+  )
+}
+
+/// Exactly one escrow at the desk, or fail. Datum and value describe the same
+/// output, closing the decoy-output gap.
+fn expect_single_escrow(outputs: List<Output>, hash: ByteArray) -> (Output, DeskDatum) {
+  expect [pair] = escrows_at(outputs, hash)
+  let (out, datum) = pair
+  (out, datum)
+}
+
+/// Lovelace at script `hash` carrying a `PoolDatum`.
 fn pool_lovelace(outputs: List<Output>, hash: ByteArray) -> Int {
   list.foldr(
     outputs,
     0,
     fn(out, acc) {
-      let at_desk =
+      let based =
         when out.address.payment_credential is {
-          Script(h) -> h == hash
+          Script(h) ->
+            if h == hash {
+              when desk_datum_of(out) is {
+                Some(datum) -> is_pool_datum(datum)
+                None -> False
+              }
+            } else {
+              False
+            }
           _ -> False
         }
-      let pooled =
-        when desk_datum_of(out) is {
-          Some(datum) -> is_pool_datum(datum)
-          None -> False
-        }
-      if at_desk && pooled { acc + lovelace_of(out.value) } else { acc }
+      if based { acc + lovelace_of(out.value) } else { acc }
     },
   )
 }
 
-/// Net pool movement: pool-datum outputs minus pool-datum inputs, both
-/// restricted to the desk address `hash`. Escrow UTxOs share the address
-/// but are excluded by their datum.
+/// Net pool movement at the desk address (escrows excluded by their datum).
 fn pool_delta(tx: Transaction, hash: ByteArray) -> Int {
   let Transaction { inputs, outputs, .. } = tx
   let spent = pool_lovelace(list.map(inputs, fn(i) { i.output }), hash)
   pool_lovelace(outputs, hash) - spent
 }
 
-/// The escrow datum carried by an input/output at script `hash`, if any.
-/// Callers guarantee at most one escrow participates per transaction.
-fn escrow_datum_in(
-  outputs: List<Output>,
-  hash: ByteArray,
-) -> Option<DeskDatum> {
-  let candidates =
-    list.filter_map(
-      outputs,
-      fn(out) {
-        let at_desk =
-          when out.address.payment_credential is {
-            Script(h) -> h == hash
-            _ -> False
-          }
-        if at_desk {
-          when desk_datum_of(out) is {
-            Some(datum) ->
-              when datum is {
-                LoanEscrowDatum { .. } -> Some(datum)
-                _ -> None
-              }
-            None -> None
-          }
-        } else {
-          None
-        }
-      },
-    )
-  when candidates is {
-    [datum, ..] -> Some(datum)
-    _ -> None
-  }
-}
-
-/// The spend validator's own input — the UTxO it is locking.
+/// The spend validator's own input.
 fn own_input(tx: Transaction, own_ref: OutputReference) -> Input {
   expect Some(input) =
     list.find(tx.inputs, fn(i) { i.output_reference == own_ref })
@@ -237,8 +256,7 @@ fn own_input(tx: Transaction, own_ref: OutputReference) -> Input {
 }
 
 /// True iff some output pays at least `amount` lovelace to the borrower's
-/// payment credential (stake credential unconstrained: enterprise and
-/// base addresses both count).
+/// payment credential (stake credential unconstrained).
 fn pays_borrower(tx: Transaction, borrower: ByteArray, amount: Int) -> Bool {
   list.any(
     tx.outputs,
@@ -252,39 +270,34 @@ fn pays_borrower(tx: Transaction, borrower: ByteArray, amount: Int) -> Bool {
   )
 }
 
-/// True iff the mint field burns exactly -1 of `token_name` as the single
-/// asset under its policy. The policy id is pinned by the pool branch's
-/// redeemer in the same transaction; here we require the burn shape.
-fn note_burned(tx: Transaction, token_name: ByteArray) -> Bool {
-  let pairs = tx.mint |> to_pairs()
-  list.any(
-    pairs,
-    fn(pair) {
-      let Pair(policy, tokens) = pair
-      quantity_of(tx.mint, policy, token_name) == -1 && dict.size(tokens) == 1
-    },
-  )
+/// True iff the mint field burns exactly -1 under the *pinned* policy and that
+/// policy's token map holds only that asset.
+fn note_burned(tx: Transaction, note_policy: PolicyId, token_name: ByteArray) -> Bool {
+  quantity_of(tx.mint, note_policy, token_name) == -1 &&
+    dict.size(assets_tokens_of(tx.mint, note_policy)) == 1
 }
 
-/// The LTV bound and positivity shared by lend/mint validation.
+/// Shared sanity, LTV and debt-recoverability bounds.
 fn loan_sound(
   principal: Int,
   collateral: Int,
+  rate_bps: Int,
+  term_steps: Int,
   settings: protocol_settings.ProtocolSettings,
 ) -> Bool {
-  principal > 0 && collateral > 0 &&
-    principal * 10_000 <= collateral * settings.max_ltv_bps
+  principal > 0 && collateral > 0 && rate_bps >= 0 && term_steps > 0 &&
+    settings.max_ltv_bps >= 1 && settings.max_ltv_bps <= 10_000 &&
+    principal * 10_000 <= collateral * settings.max_ltv_bps &&
+    // Debt at maturity must not exceed the collateral, so liquidation always
+    // has funds to recover the debt from.
+    principal + protocol_settings.interest_with(principal, rate_bps, term_steps) <=
+      collateral
 }
 
 // ---------------------------------------------------------------------------
 // loan_note — one-shot minting policy
 // ---------------------------------------------------------------------------
 
-/// Parameterised by the note's token name, the seed UTxO that must be
-/// spent to mint, the loan-desk script hash, and the Settings identity.
-/// `Mint` additionally requires a sound escrow output at the desk address
-/// in the same transaction (the pool's `Lend` branch checks the same
-/// output from the other side). `Burn` requires exactly -1.
 validator loan_note(
   token_name: ByteArray,
   utxo_ref: OutputReference,
@@ -300,18 +313,29 @@ validator loan_note(
           protocol_settings.read(tx, settings_policy, settings_token_name)
         expect Some(_seed) =
           list.find(tx.inputs, fn(i) { i.output_reference == utxo_ref })
-        expect Some(datum) = escrow_datum_in(tx.outputs, desk_hash)
-        when datum is {
+        let (escrow_out, escrow_datum) = expect_single_escrow(tx.outputs, desk_hash)
+        when escrow_datum is {
           LoanEscrowDatum {
             token_name: datum_token,
+            note_policy,
             principal,
             collateral,
+            opened_at,
+            rate_bps,
+            term_steps,
             ..
           } ->
             amount == 1 && asset_name == token_name &&
               !settings.pause_protocol &&
               datum_token == token_name &&
-              loan_sound(principal, collateral, settings)
+              // The escrow must name *this* policy; a look-alike token under
+              // another policy can never back a loan.
+              note_policy == policy_id &&
+              rate_bps == settings.interest_bps_per_step &&
+              term_steps == settings.loan_term_steps &&
+              opened_at_in_range(tx, opened_at) &&
+              loan_sound(principal, collateral, rate_bps, term_steps, settings) &&
+              lovelace_of(escrow_out.value) == collateral
           _ -> False
         }
       }
@@ -328,9 +352,6 @@ validator loan_note(
 // loan_desk — pool + escrow (datum-dispatched)
 // ---------------------------------------------------------------------------
 
-/// Parameters: the coupon interval in POSIX ms (interest/deadline math)
-/// and the Settings identity. The desk address is derived off-chain from
-/// these; branches identify each other through their own input address.
 validator loan_desk(
   interval: Int,
   settings_policy: PolicyId,
@@ -351,58 +372,54 @@ validator loan_desk(
       PoolDatum ->
         when redeemer is {
           Lend { note_policy, note_name } -> {
-            expect Some(escrow) = escrow_datum_in(tx.outputs, desk_hash)
-            when escrow is {
+            let (escrow_out, escrow_datum) =
+              expect_single_escrow(tx.outputs, desk_hash)
+            when escrow_datum is {
               LoanEscrowDatum {
                 token_name: datum_token,
+                note_policy: datum_policy,
                 principal,
                 collateral,
+                opened_at,
+                rate_bps,
+                term_steps,
                 ..
-              } -> {
-                expect Some(escrow_value) =
-                  list.find(
-                    tx.outputs,
-                    fn(o) {
-                      when desk_datum_of(o) is {
-                        Some(LoanEscrowDatum { .. }) -> True
-                        _ -> False
-                      }
-                    },
-                  )
+              } ->
                 !settings.pause_protocol &&
+                  note_policy == datum_policy &&
                   quantity_of(tx.mint, note_policy, note_name) == 1 &&
                   note_name == datum_token &&
-                  loan_sound(principal, collateral, settings) &&
-                  lovelace_of(escrow_value.value) == collateral &&
+                  rate_bps == settings.interest_bps_per_step &&
+                  term_steps == settings.loan_term_steps &&
+                  opened_at_in_range(tx, opened_at) &&
+                  loan_sound(principal, collateral, rate_bps, term_steps, settings) &&
+                  lovelace_of(escrow_out.value) == collateral &&
                   pool_delta(tx, desk_hash) == -principal
-              }
               _ -> False
             }
           }
           Settle { note_policy, note_name } -> {
             let Transaction { inputs, .. } = tx
-            expect Some(escrow) =
-              escrow_datum_in(list.map(inputs, fn(i) { i.output }), desk_hash)
-            when escrow is {
+            let (_escrow_in, escrow_datum) =
+              expect_single_escrow(list.map(inputs, fn(i) { i.output }), desk_hash)
+            when escrow_datum is {
               LoanEscrowDatum {
                 token_name: datum_token,
+                note_policy: datum_policy,
                 principal,
                 opened_at,
+                rate_bps,
+                term_steps,
                 ..
               } ->
-                !settings.pause_protocol &&
+                note_policy == datum_policy &&
                   quantity_of(tx.mint, note_policy, note_name) == -1 &&
                   note_name == datum_token &&
                   pool_delta(tx, desk_hash) ==
-                    protocol_settings.debt_of(
+                    protocol_settings.debt_with(
                       principal,
-                      steps_elapsed(
-                        tx,
-                        opened_at,
-                        interval,
-                        settings.loan_term_steps,
-                      ),
-                      settings,
+                      rate_bps,
+                      steps_elapsed(tx, opened_at, interval, term_steps),
                     )
               _ -> False
             }
@@ -412,25 +429,38 @@ validator loan_desk(
       LoanEscrowDatum {
         borrower,
         token_name,
+        note_policy,
         principal,
         collateral,
         opened_at,
+        rate_bps,
+        term_steps,
       } -> {
-        let debt = protocol_settings.debt_of(
-          principal,
-          steps_elapsed(tx, opened_at, interval, settings.loan_term_steps),
-          settings,
-        )
-        let settled =
-          lovelace_of(own.output.value) == collateral &&
-            pool_delta(tx, desk_hash) == debt &&
+        let debt =
+          protocol_settings.debt_with(
+            principal,
+            rate_bps,
+            steps_elapsed(tx, opened_at, interval, term_steps),
+          )
+        let collateral_in = lovelace_of(own.output.value)
+        let burned = note_burned(tx, note_policy, token_name)
+        let pool_settled = pool_delta(tx, desk_hash) == debt
+        let repay_ok =
+          collateral_in == collateral &&
+            pool_settled &&
             pays_borrower(tx, borrower, collateral) &&
-            note_burned(tx, token_name)
+            burned
+        let liquidate_ok =
+          collateral_in == collateral &&
+            debt <= collateral &&
+            pool_settled &&
+            pays_borrower(tx, borrower, collateral - debt) &&
+            burned
         when redeemer is {
-          Repay -> !settings.pause_protocol && signed_by(tx, borrower) && settled
+          Repay -> signed_by(tx, borrower) && repay_ok
           Liquidate -> {
-            let deadline = opened_at + settings.loan_term_steps * interval
-            settled && is_entirely_after(tx.validity_range, deadline)
+            let due = deadline(opened_at, interval, term_steps)
+            liquidate_ok && is_entirely_after(tx.validity_range, due)
           }
           _ -> False
         }
@@ -451,6 +481,10 @@ const interval_ms = 60_000
 
 const loan_token = test_token_name
 
+/// A look-alike policy id used to prove the note identity is pinned.
+const fake_policy: ByteArray =
+  #"44444444444444444444444444444444444444444444444444444444"
+
 fn live() -> protocol_settings.ProtocolSettings {
   live_settings
 }
@@ -468,9 +502,25 @@ fn loan_datum() -> DeskDatum {
   LoanEscrowDatum {
     borrower: test_borrower,
     token_name: loan_token,
+    note_policy: test_policy_id,
     principal: 1_000_000,
     collateral: 2_000_000,
     opened_at: 1_000_000,
+    rate_bps: 100,
+    term_steps: 4,
+  }
+}
+
+fn wrong_policy_datum() -> DeskDatum {
+  LoanEscrowDatum {
+    borrower: test_borrower,
+    token_name: loan_token,
+    note_policy: fake_policy,
+    principal: 1_000_000,
+    collateral: 2_000_000,
+    opened_at: 1_000_000,
+    rate_bps: 100,
+    term_steps: 4,
   }
 }
 
@@ -495,10 +545,10 @@ fn mint_tx(amount: Int) -> Transaction {
   }
 }
 
-fn borrower_output() -> Output {
+fn borrower_output(amount: Int) -> Output {
   Output {
     address: manual_borrower_address(),
-    value: from_lovelace(2_000_000),
+    value: from_lovelace(amount),
     datum: NoDatum,
     reference_script: None,
   }
@@ -511,24 +561,24 @@ fn manual_borrower_address() -> Address {
   }
 }
 
-/// A close transaction: escrow + pool spent, pool continuation and the
-/// collateral release created, note burned, validity from `lower`.
-fn settles_tx(pool_in: Int, pool_out: Int, lower: Int) -> Transaction {
+/// Close transaction: escrow + pool spent, pool continuation and collateral
+/// release created, note burned, validity `[lower, upper]`.
+fn settles_tx(pool_in: Int, pool_out: Int, lower: Int, upper: Int) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [
       desk_input(0, loan_datum(), 2_000_000),
       desk_input(1, PoolDatum, pool_in),
     ],
-    outputs: [desk_output(PoolDatum, pool_out), borrower_output()],
+    outputs: [desk_output(PoolDatum, pool_out), borrower_output(2_000_000)],
     mint: from_asset(test_policy_id, test_token_name, -1),
-    validity_range: after(lower),
+    validity_range: between(lower, upper),
     extra_signatories: [test_borrower],
   }
 }
 
-/// An open transaction: seed spent, pool lent against, escrow + pool
-/// continuation created, note minted.
+/// Open transaction: seed spent, pool lent against, escrow + pool
+/// continuation created, note minted, validity contains `opened_at`.
 fn opens_tx(pool_in: Int, pool_out: Int) -> Transaction {
   Transaction {
     ..placeholder,
@@ -541,7 +591,7 @@ fn opens_tx(pool_in: Int, pool_out: Int) -> Transaction {
       desk_output(PoolDatum, pool_out),
     ],
     mint: from_asset(test_policy_id, test_token_name, 1),
-    validity_range: after(1_000_000),
+    validity_range: between(940_000, 1_000_000),
     extra_signatories: [test_borrower],
   }
 }
@@ -632,6 +682,82 @@ test fail_lend_when_pool_pays_out_wrong_amount() fail {
   run_pool_lend(tx)
 }
 
+test fail_lend_with_underfunded_escrow_decoy() fail {
+  // Real escrow at the desk holds 1 ADA while its datum says 2 ADA; a decoy
+  // output at the borrower's address carries an escrow datum and 2 ADA.
+  // Datum and value must come from the same desk output.
+  let underfunded = desk_output(loan_datum(), 1_000_000)
+  let decoy = Output {
+    address: manual_borrower_address(),
+    value: from_lovelace(2_000_000),
+    datum: InlineDatum(loan_datum()),
+    reference_script: None,
+  }
+  let tx =
+    Transaction {
+      ..opens_tx(5_000_000, 4_000_000),
+      outputs: [underfunded, decoy, desk_output(PoolDatum, 4_000_000)],
+    }
+      |> with_settings(live())
+  run_pool_lend(tx)
+}
+
+test fail_mint_when_escrow_names_a_lookalike_policy() fail {
+  let tx =
+    Transaction {
+      ..opens_tx(5_000_000, 4_000_000),
+      outputs: [
+        desk_output(wrong_policy_datum(), 2_000_000),
+        desk_output(PoolDatum, 4_000_000),
+      ],
+    }
+      |> with_settings(live())
+  run_note_mint(tx)
+}
+
+test fail_lend_when_rate_snapshot_differs_from_settings() fail {
+  let stale = LoanEscrowDatum {
+    borrower: test_borrower,
+    token_name: loan_token,
+    note_policy: test_policy_id,
+    principal: 1_000_000,
+    collateral: 2_000_000,
+    opened_at: 1_000_000,
+    rate_bps: 200,
+    term_steps: 4,
+  }
+  let tx =
+    Transaction {
+      ..opens_tx(5_000_000, 4_000_000),
+      outputs: [desk_output(stale, 2_000_000), desk_output(PoolDatum, 4_000_000)],
+    }
+      |> with_settings(live())
+  run_pool_lend(tx)
+}
+
+test fail_open_when_opened_at_outside_validity() fail {
+  let far_future = LoanEscrowDatum {
+    borrower: test_borrower,
+    token_name: loan_token,
+    note_policy: test_policy_id,
+    principal: 1_000_000,
+    collateral: 2_000_000,
+    opened_at: 9_000_000,
+    rate_bps: 100,
+    term_steps: 4,
+  }
+  let tx =
+    Transaction {
+      ..opens_tx(5_000_000, 4_000_000),
+      outputs: [
+        desk_output(far_future, 2_000_000),
+        desk_output(PoolDatum, 4_000_000),
+      ],
+    }
+      |> with_settings(live())
+  run_pool_lend(tx)
+}
+
 test fail_mint_note_without_seed() fail {
   let tx =
     Transaction {
@@ -651,63 +777,108 @@ test fail_burn_note_wrong_amount() fail {
 }
 
 // opened_at = 1_000_000, interval = 60_000, term = 4 steps, rate 1%/step.
-// At lower = opened_at + 2*interval (2 steps elapsed): interest = 2% of
-// 1_000_000 = 20_000; debt = 1_020_000.
+// Upper bound = opened_at + 2 steps: interest 2% = 20_000; debt 1_020_000.
+// The lower bound is deliberately ancient: interest must follow the upper bound.
 test success_repay_settles_pool_and_escrow() {
-  let lower = 1_000_000 + 2 * interval_ms
+  let upper = 1_000_000 + 2 * interval_ms
   let tx =
-    settles_tx(5_000_000, 5_000_000 + 1_020_000, lower) |> with_settings(live())
+    settles_tx(5_000_000, 5_000_000 + 1_020_000, 0, upper)
+      |> with_settings(live())
+  run_pool_settle(tx) && run_escrow(tx, Repay)
+}
+
+test fail_repay_lowballs_the_lower_bound() fail {
+  let upper = 1_000_000 + interval_ms
+  let tx =
+    settles_tx(5_000_000, 5_000_000 + 1_000_000, 0, upper)
+      |> with_settings(live())
   run_pool_settle(tx) && run_escrow(tx, Repay)
 }
 
 test fail_repay_underpays_debt() fail {
-  let lower = 1_000_000 + 2 * interval_ms
+  let upper = 1_000_000 + 2 * interval_ms
   let tx =
-    settles_tx(5_000_000, 5_000_000 + 1_000_000, lower) |> with_settings(live())
+    settles_tx(5_000_000, 5_000_000 + 1_000_000, 0, upper)
+      |> with_settings(live())
   run_pool_settle(tx) && run_escrow(tx, Repay)
 }
 
-test fail_repay_when_paused() fail {
-  let lower = 1_000_000 + 2 * interval_ms
+test success_repay_while_paused() {
+  // Pause stops new risk only: exits must always be available.
+  let upper = 1_000_000 + 2 * interval_ms
   let tx =
-    settles_tx(5_000_000, 5_000_000 + 1_020_000, lower)
+    settles_tx(5_000_000, 5_000_000 + 1_020_000, 0, upper)
       |> with_settings(paused_settings())
   run_pool_settle(tx) && run_escrow(tx, Repay)
 }
 
-// Deadline = opened_at + 4 * 60_000 = 1_240_000. A lower bound of
-// 1_300_000 is entirely after it; interest caps at term (4%) → debt
-// 1_040_000.
-test success_liquidate_after_deadline() {
+// Deadline = 1_240_000. Lower bound 1_240_001 is entirely after it; interest
+// caps at term (4%) → debt 1_040_000. Liquidation pays the pool from the
+// collateral and returns the 960_000 remainder to the borrower.
+test success_liquidate_recovers_debt() {
   let tx =
-    settles_tx(5_000_000, 5_000_000 + 1_040_000, 1_300_000)
+    Transaction {
+      ..placeholder,
+      inputs: [
+        desk_input(0, loan_datum(), 2_000_000),
+        desk_input(1, PoolDatum, 5_000_000),
+      ],
+      outputs: [
+        desk_output(PoolDatum, 5_000_000 + 1_040_000),
+        borrower_output(960_000),
+      ],
+      mint: from_asset(test_policy_id, test_token_name, -1),
+      validity_range: between(1_240_001, 1_300_000),
+      extra_signatories: [test_borrower],
+    }
+      |> with_settings(live())
+  run_pool_settle(tx) && run_escrow(tx, Liquidate)
+}
+
+test fail_liquidate_at_the_deadline() fail {
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [
+        desk_input(0, loan_datum(), 2_000_000),
+        desk_input(1, PoolDatum, 5_000_000),
+      ],
+      outputs: [
+        desk_output(PoolDatum, 5_000_000 + 1_040_000),
+        borrower_output(960_000),
+      ],
+      mint: from_asset(test_policy_id, test_token_name, -1),
+      validity_range: between(1_240_000, 1_300_000),
+      extra_signatories: [test_borrower],
+    }
       |> with_settings(live())
   run_pool_settle(tx) && run_escrow(tx, Liquidate)
 }
 
 test fail_liquidate_before_deadline() fail {
+  let upper = 1_000_000 + 2 * interval_ms
   let tx =
-    settles_tx(5_000_000, 5_000_000 + 1_020_000, 1_000_000 + 2 * interval_ms)
+    Transaction {
+      ..settles_tx(5_000_000, 5_000_000 + 1_020_000, 0, upper),
+      outputs: [
+        desk_output(PoolDatum, 5_000_000 + 1_020_000),
+        borrower_output(980_000),
+      ],
+    }
       |> with_settings(live())
-  run_pool_settle(tx) && run_escrow(tx, Liquidate)
+  run_escrow(tx, Liquidate)
 }
 
 test fail_settle_without_settings_reference() fail {
-  let lower = 1_000_000 + 2 * interval_ms
-  let tx = settles_tx(5_000_000, 5_000_000 + 1_020_000, lower)
+  let upper = 1_000_000 + 2 * interval_ms
+  let tx = settles_tx(5_000_000, 5_000_000 + 1_020_000, 0, upper)
   run_pool_settle(tx) && run_escrow(tx, Repay)
 }
 
 // ---------------------------------------------------------------------------
-// Data-cast probes (devnet debugging): these exercise the RAW-Data paths the
-// typed fixtures above bypass — the datum the spend validator receives from
-// the chain, and the settings reference input's inline datum — exactly as
-// they arrive on-chain. Aiken's `expect` casts on empty-field constructors
-// tail the unchecked field list; on an empty list that traps (TailList).
+// Data-cast probes (raw-Data paths the typed fixtures bypass)
 // ---------------------------------------------------------------------------
 
-/// The settings reference input's `current` field as raw Data, exactly as
-/// `get_settings_datum` hands it to `protocol_settings.read`.
 fn settings_current_data(settings: protocol_settings.ProtocolSettings) -> Data {
   let input = mock_settings_input(settings)
   expect InlineDatum(datum_data) = input.output.datum
@@ -715,28 +886,24 @@ fn settings_current_data(settings: protocol_settings.ProtocolSettings) -> Data {
   settings_datum.current
 }
 
-/// PoolDatum (ctor 0, no fields) as raw Data must cast to DeskDatum.
 test probe_cast_pool_datum() {
   let pool_data: Data = PoolDatum
   expect datum: DeskDatum = pool_data
   datum == PoolDatum
 }
 
-/// LoanEscrowDatum as raw Data must cast to DeskDatum.
 test probe_cast_escrow_datum() {
   let datum_data: Data = loan_datum()
   expect datum: DeskDatum = datum_data
   datum == loan_datum()
 }
 
-/// The enveloped settings value must cast to the envelope type and unwrap.
 test probe_cast_settings_envelope() {
   let current = settings_current_data(live())
   expect envelope: protocol_settings.ProtocolSettingsEnvelope = current
   envelope.settings == live()
 }
 
-/// The full settings datum must cast from Data.
 test probe_cast_settings_datum() {
   let input = mock_settings_input(live())
   expect InlineDatum(datum_data) = input.output.datum
@@ -744,23 +911,17 @@ test probe_cast_settings_datum() {
   True
 }
 
-/// Settings read through the raw input must return the live settings.
 test probe_settings_read() {
   let tx =
     Transaction { ..placeholder, reference_inputs: [mock_settings_input(live())] }
-  protocol_settings.read(tx, test_settings_policy, test_settings_token_name) ==
-    live()
+  protocol_settings.read(tx, test_settings_policy, test_settings_token_name) == live()
 }
 
-/// desk_datum_of over a foreign (change) output must not trap: Mesh's
-/// TxBuilder appends a payer change output with no datum, which the pool
-/// branch scans via pool_delta. (NoDatum short-circuits before decode.)
 test probe_desk_datum_of_foreign_output() {
   let foreign = mock_input(mock_output_reference(2)).output
   desk_datum_of(foreign) == None
 }
 
-/// desk_datum_of must decode pool/escrow datums from raw Data.
 test probe_desk_datum_of_decodes() {
   let pool_out = desk_output(PoolDatum, 5_000_000)
   let escrow_out = desk_output(loan_datum(), 2_000_000)

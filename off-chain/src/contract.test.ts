@@ -71,9 +71,12 @@ describe("Bondra loan-desk off-chain", () => {
     const datum = {
       borrower: "22".repeat(28),
       tokenName: "6c6f616e31",
+      notePolicy: "33".repeat(28),
       principal: 1_000_000n,
       collateral: 2_000_000n,
       openedAt: 1_700_000_000_000,
+      rateBps: 100,
+      termSteps: 4,
     };
     expect(decodeDeskDatum(serializeData(loanEscrowDatumData(datum), "Mesh"))).toEqual(datum);
   });

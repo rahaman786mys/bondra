@@ -89,8 +89,12 @@ async function fetchAdapter(config: AxiosishConfig) {
 export function createKoiosProvider(baseUrl: string): KoiosProvider {
   const provider = new KoiosProvider(baseUrl);
   const internal = provider as unknown as {
-    _axiosInstance: { defaults: { adapter: unknown } };
+    _axiosInstance: { defaults: { adapter: unknown; baseURL?: string } };
   };
+  // KoiosProvider interprets a bare string as a network name and builds a
+  // remote URL. Force the baseURL back to what the caller gave us (which may
+  // be a same-origin proxy path like "/koios").
+  internal._axiosInstance.defaults.baseURL = baseUrl;
   internal._axiosInstance.defaults.adapter = fetchAdapter;
 
   const originalGet = provider.get.bind(provider);

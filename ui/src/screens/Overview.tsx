@@ -51,11 +51,26 @@ export default function Overview({
             animate={{ opacity: 1 }}
             transition={{ delay: 0.25, duration: 0.6 }}
           >
-            Bondra issues transferable fixed-term certificates with a baked coupon schedule, and runs
-            a loan desk that pays the coupons. The terms are engraved in the script, not in a
-            promise. Whoever holds the certificate owns what is left of the bond.
+            Bondra issues transferable fixed-term certificates with a prefunded coupon schedule, and
+            runs a separate loan desk against overcollateralised escrows. The terms are engraved in
+            the script, not in a promise — whoever holds the certificate owns what is left of it.
           </motion.p>
-          <div className="row wrap" style={{ marginTop: 26 }}>
+          <div className="sheet thin" style={{ marginTop: 20, display: "flex", gap: 18, flexWrap: "wrap" }}>
+            {[
+              ["1", "Lock 100 ADA", "mint a bearer certificate at step 0"],
+              ["2", "Claim & tear coupons", "2.50 ADA per step, burn to be paid"],
+              ["3", "Transfer or graduate", "102.50 and 100 ADA keep moving with it"],
+            ].map(([n, t, b]) => (
+              <div key={n} style={{ display: "flex", gap: 9, alignItems: "baseline" }}>
+                <span className="serif" style={{ fontSize: 18, color: "var(--verm)" }}>{n}</span>
+                <div>
+                  <div style={{ fontSize: 12 }}>{t}</div>
+                  <div className="faint tiny">{b}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="row wrap" style={{ marginTop: 22 }}>
             <motion.button
               className="btn primary"
               onClick={() => go("deposit")}

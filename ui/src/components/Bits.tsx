@@ -8,6 +8,7 @@ export function TxModal({
   error,
   onClose,
   explorerBase,
+  primary,
 }: {
   title: string;
   state: "building" | "success" | "error";
@@ -15,6 +16,7 @@ export function TxModal({
   error?: string;
   onClose: () => void;
   explorerBase?: string;
+  primary?: { label: string; onClick: () => void };
 }) {
   const done = state === "success" || state === "error";
   const stampText = state === "success" ? "entered" : state === "error" ? "refused" : "pressing";
@@ -69,8 +71,11 @@ export function TxModal({
           {error ? <div className="note warn">{error}</div> : null}
 
           {done ? (
-            <div style={{ marginTop: 20, textAlign: "right" }}>
+            <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button className="btn" onClick={onClose}>Close</button>
+              {state === "success" && primary ? (
+                <button className="btn primary" onClick={primary.onClick}>{primary.label}</button>
+              ) : null}
             </div>
           ) : null}
         </motion.div>

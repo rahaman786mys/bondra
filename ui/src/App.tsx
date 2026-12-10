@@ -10,6 +10,7 @@ import Loans from "./screens/Loans.js";
 import Governance from "./screens/Governance.js";
 import { useStill } from "./components/Ink.js";
 import { Backdrop } from "./components/Backdrop.js";
+import { PreprodBoard } from "./components/PreprodBoard.js";
 
 export type Tab = "overview" | "deposit" | "bonds" | "loans" | "governance";
 
@@ -184,6 +185,7 @@ function WalletPanel({
   demoBalance: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [board, setBoard] = useState(false);
   const wallets = availableWallets();
 
   return (
@@ -246,6 +248,16 @@ function WalletPanel({
           <span className="bal">{live.ctx.snapshot ? ada(live.ctx.snapshot.walletBalance) : "…"} ADA</span>
         </button>
       )}
+
+      {mode === "live" && !live.ctx && deployment.deployment ? (
+        <button className="theme-btn" onClick={() => setBoard(true)} title="Read preprod without a wallet">
+          preprod board
+        </button>
+      ) : null}
+
+      {board && deployment.deployment ? (
+        <PreprodBoard deployment={deployment.deployment} onClose={() => setBoard(false)} />
+      ) : null}
 
       {mode === "live" && live.error ? <span className="tiny verm">{live.error}</span> : null}
     </div>

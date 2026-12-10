@@ -1130,3 +1130,10 @@ html[data-theme="dark"] .sweep {
 .cover-bar { height: 10px; background: color-mix(in srgb, var(--ink) 8%, transparent); position: relative; overflow: hidden; }
 .cover-bar > i { position: absolute; inset: 0 auto 0 0; }
 .cover-row .val { font-family: var(--mono); font-size: 10.5px; text-align: right; }
+
+/* ————— mobile position cards ————— */
+.positions-cards { display: none; }
+@media (max-width: 760px) {
+  .positions-table { display: none; }
+  .positions-cards { display: grid; gap: 10px; }
+}

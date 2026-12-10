@@ -9,6 +9,9 @@ import {
 import { createKoiosProvider } from "bondra-off-chain";
 import {
   chainTime,
+  decodeDeskDatum,
+  decodeSettings,
+  findSettingsUtxo,
   LoanDesk,
   LoanDeskContract,
   ProtocolSettings,
@@ -16,6 +19,7 @@ import {
   type LoanEscrowDatum,
   type ProtocolSettingsValue,
   type SettingsDeployment,
+  type SettingsRef,
   type SettingsState,
 } from "bondra-off-chain";
 
@@ -216,10 +220,12 @@ export class LiveSession {
       txHash: seed.txHash,
       outputIndex: seed.outputIndex,
     });
+    const state = await this.settings.read();
     const built = await this.loan.openLoan({
       tokenName: params.tokenName,
       collateral: BigInt(Math.round(params.collateralAda * 1_000_000)),
       principal: BigInt(Math.round(params.principalAda * 1_000_000)),
+      settings: state,
     });
     const txHash = await this.submit(built);
     rememberNote(params.tokenName, { noteScript, notePolicyId, tokenHex, txHash });
@@ -246,33 +252,29 @@ export class LiveSession {
   }
 
   async repay(tokenName: string): Promise<string> {
-    const state = await this.settings.read();
     const tokenHex = toHex(tokenName);
-    const escrow = await this.loan.escrowForUnit(unitFor(tokenHex));
-    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const note = this.requireNote(tokenName);
+    const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
+    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const built = await this.loan.repayLoan({
       escrowUtxo: escrow.utxo,
       datum: escrow.datum,
       noteScript: note.noteScript,
       notePolicyId: note.notePolicyId,
-      settings: state,
     });
     return this.submit(built);
   }
 
   async liquidate(tokenName: string): Promise<string> {
-    const state = await this.settings.read();
     const tokenHex = toHex(tokenName);
-    const escrow = await this.loan.escrowForUnit(unitFor(tokenHex));
-    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const note = this.requireNote(tokenName);
+    const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
+    if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const built = await this.loan.liquidateLoan({
       escrowUtxo: escrow.utxo,
       datum: escrow.datum,
       noteScript: note.noteScript,
       notePolicyId: note.notePolicyId,
-      settings: state,
     });
     return this.submit(built);
   }
@@ -334,4 +336,53 @@ function rememberNote(tokenName: string, note: StoredNote): void {
 
 export function loadNote(tokenName: string): StoredNote | undefined {
   return loadAllNotes()[tokenName];
+}
+
+/** Read-only preprod state: no wallet, no signing. */
+export type ReadOnlyState = {
+  state: SettingsState;
+  settingsUtxo: { txHash: string; outputIndex: number };
+  pool: bigint;
+  escrows: { ref: { txHash: string; outputIndex: number }; datum: LoanEscrowDatum }[];
+  settingsAddress: string;
+  deskAddress: string;
+};
+
+const lovelaceOf = (u: { output: { amount: { unit: string; quantity: string }[] } }): bigint =>
+  BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+
+/** Read the Settings datum, pool and escrows straight from the chain. */
+export async function readOnlyPreprod(
+  provider: BondraProvider,
+  settings: SettingsRef,
+  deskAddress: string,
+): Promise<ReadOnlyState> {
+  const settingsUtxo = await findSettingsUtxo(provider, settings);
+  if (!settingsUtxo || settingsUtxo.output.plutusData === undefined) {
+    throw new Error("Settings UTxO not found on this deployment.");
+  }
+  const decoded = decodeSettings(settingsUtxo.output.plutusData);
+  const utxos = await provider.fetchAddressUTxOs(deskAddress);
+  let pool = 0n;
+  const escrows: ReadOnlyState["escrows"] = [];
+  for (const utxo of utxos) {
+    if (utxo.output.plutusData === undefined) continue;
+    const datum = decodeDeskDatum(utxo.output.plutusData);
+    if (datum === null) {
+      pool += lovelaceOf(utxo);
+    } else {
+      escrows.push({
+        ref: { txHash: utxo.input.txHash, outputIndex: utxo.input.outputIndex },
+        datum,
+      });
+    }
+  }
+  return {
+    state: decoded.state,
+    settingsUtxo: { txHash: settingsUtxo.input.txHash, outputIndex: settingsUtxo.input.outputIndex },
+    pool,
+    escrows,
+    settingsAddress: settings.address,
+    deskAddress,
+  };
 }

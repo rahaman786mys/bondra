@@ -357,22 +357,25 @@ def build():
     # 9 — economics (the hackathon asks for possible profitability)
     d.page()
     d.kicker("POSSIBLE PROFITABILITY")
-    d.title("Where the money is, without a token.")
-    d.card(M, 300, 226, 150, "Bond carry",
-           "A holder buys a unit at 100 ADA and receives 110 ADA over the term — 10% per term in "
-           "the demo terms, enforced by the coupon policy.")
-    d.card(M + 244, 300, 226, 150, "Desk spread",
-           "Borrowers pay linear interest per step into the pool. Utilisation above the coupon "
-           "schedule is protocol revenue; coverage is shown live in the app.")
-    d.card(M + 488, 300, 226, 150, "Coupon market",
-           "Coupons and certificates are bearer CIP-113 assets. A secondary market in individual "
-           "coupons is a natural fee surface.")
+    d.title("An issuance rail, prefunded by the sponsor.")
+    d.card(M, 300, 226, 150, "Prefunded coupons",
+           "A DAO treasury sponsors a capped series and funds the coupon reserve upfront. Coupons "
+           "are covered by construction — they never depend on borrower demand.")
+    d.card(M + 244, 300, 226, 150, "Issuance fee",
+           "Bondra charges 50–100 bps of the raise plus servicing, quoted separately from network "
+           "costs. First payer: a treasury that already budgets holder incentives.")
+    d.card(M + 488, 300, 226, 150, "Desk upside",
+           "Borrower interest (300 bps/step ~12%/term) grows the pool. Break-even ~48% "
+           "utilisation against a 6%/term coupon + 50 bps origination; below that the reserve covers.")
+    d.c.setFillColor(GOLD)
+    d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 272, "COUPON 6%/TERM · BORROWER 300 BPS/STEP · ORIGINATION 50 BPS · BREAK-EVEN ~48% UTILISATION")
     d.para(
-        "No emissions and no protocol token: the instrument pays by construction, the desk earns "
-        "the spread, and fees (issuance / marketplace) are a governance switch rather than a "
-        "premise. The demo's coverage panel shows the honest case where interest alone does not "
-        "pay the coupons yet, and the vault reserve covers the gap.",
-        M, 150, W - 2 * M, size=11, color=TEXT, leading=18,
+        "Why now: Cardano DeFi scores 51.3/100 with no shared vault standard, and the holder can "
+        "sell the certificate before maturity — an exit a locked vault receipt cannot offer. No "
+        "emissions and no protocol token: the reserve pays the instrument, fees are a governance "
+        "switch rather than a premise.",
+        M, 220, W - 2 * M, size=11, color=TEXT, leading=18,
     )
     d.footer("09 · ECONOMICS")
     d.end()

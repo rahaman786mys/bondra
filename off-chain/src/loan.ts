@@ -64,27 +64,21 @@ const lovelaceOf = (u: UTxO): bigint =>
 const hasUnit = (u: UTxO, unit: string): boolean =>
   u.output.amount.some((a) => a.unit === unit && BigInt(a.quantity) > 0n);
 
-/** Steps elapsed between `openedAt` and `lowerBound`, capped at the term. */
+/** Steps elapsed between `openedAt` and a validity bound, capped at the
+ * term. On-chain pricing reads the UPPER bound, so pass that one. */
 export function stepsElapsed(
   openedAt: number,
-  lowerBound: number,
+  upperBound: number,
   interval: number,
   termSteps: number,
 ): number {
-  if (lowerBound <= openedAt) return 0;
-  return Math.min(Math.floor((lowerBound - openedAt) / interval), termSteps);
+  if (upperBound <= openedAt) return 0;
+  return Math.min(Math.floor((upperBound - openedAt) / interval), termSteps);
 }
 
-/** Debt (principal + linear interest) — mirrors on-chain `debt_of`. */
-export function debtOf(
-  principal: bigint,
-  steps: number,
-  settings: ProtocolSettingsValue,
-): bigint {
-  return (
-    principal +
-    (principal * BigInt(settings.interestBpsPerStep) * BigInt(steps)) / 10_000n
-  );
+/** Debt (principal + linear interest) at a snapshot rate — mirrors `debt_with`. */
+export function debtOf(principal: bigint, rateBps: number, steps: number): bigint {
+  return principal + (principal * BigInt(rateBps) * BigInt(steps)) / 10_000n;
 }
 
 /** The token name for a loan: hex of an ASCII label (≤32 bytes on chain). */
@@ -133,17 +127,16 @@ export class LoanDesk {
   }
 
   /**
-   * Escrow UTxO for a loan note, with its decoded datum. `unit` may be the
-   * note's asset unit (policy id + token name) or just the token-name hex.
-   * Escrows carry no token (the note lives in the borrower's wallet), so an
-   * asset-filtered fetch would never find them: scan every desk UTxO and
-   * match the datum's token name instead.
+   * Escrow UTxO for a loan note, with its decoded datum. `unit` is the note's
+   * asset unit (policy id + token name). Escrows carry no token (the note
+   * lives in the borrower's wallet), so scan the desk and match the *pinned*
+   * policy and token name from the datum.
    */
   async escrowForUnit(
     unit: string,
   ): Promise<{ utxo: UTxO; datum: LoanEscrowDatum } | undefined> {
     for (const { utxo, datum } of await this.escrows()) {
-      if (unit === datum.tokenName || unit.endsWith(datum.tokenName)) {
+      if (unit === datum.notePolicy + datum.tokenName) {
         return { utxo, datum };
       }
     }
@@ -219,6 +212,8 @@ export class LoanDesk {
     tokenName: string;
     collateral: bigint;
     principal: bigint;
+    /** Live settings: the rate and term are snapshotted into the escrow. */
+    settings: ProtocolSettingsValue;
   }): Promise<BuiltTx> {
     const tokenNameHex = loanTokenName(params.tokenName);
     const { deskScript, deskAddress, deskHash } = this.scripts;
@@ -229,14 +224,14 @@ export class LoanDesk {
     const noteScript = this.desk.noteCbor(tokenNameHex, seedRef, deskHash);
     const notePolicyId = resolveScriptHash(noteScript, LANGUAGE_VERSION);
 
-    const pool = (await this.poolUtxos()).sort((a, b) => (lovelaceOf(b) > lovelaceOf(a) ? 1 : -1))[0];
-    if (pool === undefined) {
+    const pools = await this.poolUtxos();
+    if (pools.length === 0) {
       throw new Error("Loan pool is empty. Fund it first (`just fund-pool <ada>`).");
     }
-    const poolIn = lovelaceOf(pool);
+    const poolIn = pools.reduce((acc, u) => acc + lovelaceOf(u), 0n);
     if (poolIn < params.principal + 2_000_000n) {
       throw new Error(
-        `Pool UTxO holds ${poolIn} lovelace; need principal + continuation min-ADA.`,
+        `Pool holds ${poolIn} lovelace; need principal + continuation min-ADA.`,
       );
     }
 
@@ -247,23 +242,49 @@ export class LoanDesk {
     // opened_at = validUntil, so the interest clock starts at the slot the tx
     // lands in, never earlier.
     const validUntil = slotStart(this.builder, now + 180_000);
+
+    // Mirror the validator's open-time bounds before signing: LTV at open and
+    // debt at maturity must both fit inside the collateral.
+    const { settings } = params;
+    if (settings.maxLtvBps < 1 || settings.maxLtvBps > 10_000) {
+      throw new Error(`Settings max LTV is out of range: ${settings.maxLtvBps} bps`);
+    }
+    if (params.principal * 10_000n > params.collateral * BigInt(settings.maxLtvBps)) {
+      throw new Error(
+        `LTV exceeds ${(settings.maxLtvBps / 100).toFixed(2)}% — add collateral or lower principal.`,
+      );
+    }
+    if (
+      debtOf(params.principal, settings.interestBpsPerStep, settings.loanTermSteps) >
+      params.collateral
+    ) {
+      throw new Error(
+        "Debt at maturity would exceed the collateral — lower the principal or add collateral.",
+      );
+    }
+
     const datum: LoanEscrowDatum = {
       borrower,
       tokenName: tokenNameHex,
+      notePolicy: notePolicyId,
       principal: params.principal,
       collateral: params.collateral,
       openedAt: validUntil,
+      rateBps: settings.interestBpsPerStep,
+      termSteps: settings.loanTermSteps,
     };
 
     return this.builder.build(
       [
         spend.pubKey({ utxo: seed, label: "seed" }),
-        spend.plutus({
-          utxo: pool,
-          script: { code: deskScript, version: LANGUAGE_VERSION },
-          redeemer: { data: deskRedeemer("Lend", notePolicyId, tokenNameHex) },
-          label: "pool",
-        }),
+        ...pools.map((utxo) =>
+          spend.plutus({
+            utxo,
+            script: { code: deskScript, version: LANGUAGE_VERSION },
+            redeemer: { data: deskRedeemer("Lend", notePolicyId, tokenNameHex) },
+            label: "pool",
+          }),
+        ),
         mint.plutus({
           script: { code: noteScript, version: LANGUAGE_VERSION },
           redeemer: { data: noteRedeemer("Mint") },
@@ -301,23 +322,29 @@ export class LoanDesk {
     noteScript: string;
     notePolicyId: string;
     action: "Repay" | "Liquidate";
-    settings: ProtocolSettingsValue;
     validFrom: number;
+    validUntil: number;
   }): Promise<BuiltTx> {
     const { deskScript, deskAddress } = this.scripts;
     const { datum } = params;
-    const pool = (await this.poolUtxos()).sort((a, b) => (lovelaceOf(b) > lovelaceOf(a) ? 1 : -1))[0];
-    if (pool === undefined) throw new Error("Loan pool is empty.");
+    const pools = await this.poolUtxos();
+    if (pools.length === 0) throw new Error("Loan pool is empty.");
 
-    const steps = stepsElapsed(
-      datum.openedAt,
-      params.validFrom,
-      this.interval,
-      params.settings.loanTermSteps,
-    );
-    const debt = debtOf(datum.principal, steps, params.settings);
-    const poolIn = lovelaceOf(pool);
+    // The validator prices interest at the UPPER validity bound, so the debt
+    // is computed from the same `validUntil` the tx carries. The rate and term
+    // come from the escrow's open-time snapshot — never live Settings.
+    const steps = stepsElapsed(datum.openedAt, params.validUntil, this.interval, datum.termSteps);
+    const debt = debtOf(datum.principal, datum.rateBps, steps);
+    const poolIn = pools.reduce((acc, u) => acc + lovelaceOf(u), 0n);
     const borrowerAddress = this.enterpriseAddress(datum.borrower);
+    // Repay: the borrower funds the debt and keeps the full collateral.
+    // Liquidate: the debt is recovered from the collateral, the remainder
+    // returns to the borrower.
+    const collateralReturn =
+      params.action === "Liquidate" ? datum.collateral - debt : datum.collateral;
+    if (collateralReturn < 0n) {
+      throw new Error("Debt exceeds the collateral — this loan cannot be liquidated.");
+    }
 
     return this.builder.build(
       [
@@ -327,12 +354,14 @@ export class LoanDesk {
           redeemer: { data: deskRedeemer(params.action) },
           label: "escrow",
         }),
-        spend.plutus({
-          utxo: pool,
-          script: { code: deskScript, version: LANGUAGE_VERSION },
-          redeemer: { data: deskRedeemer("Settle", params.notePolicyId, datum.tokenName) },
-          label: "pool",
-        }),
+        ...pools.map((utxo) =>
+          spend.plutus({
+            utxo,
+            script: { code: deskScript, version: LANGUAGE_VERSION },
+            redeemer: { data: deskRedeemer("Settle", params.notePolicyId, datum.tokenName) },
+            label: "pool",
+          }),
+        ),
         mint.plutus({
           script: { code: params.noteScript, version: LANGUAGE_VERSION },
           redeemer: { data: noteRedeemer("Burn") },
@@ -340,7 +369,7 @@ export class LoanDesk {
         }),
         output({
           address: borrowerAddress,
-          value: { lovelace: datum.collateral },
+          value: { lovelace: collateralReturn },
           label: "collateralReturn",
         }),
         output({
@@ -357,7 +386,7 @@ export class LoanDesk {
         ...(params.action === "Repay"
           ? [guard.pubKey({ keyHash: datum.borrower, label: "borrower" })]
           : []),
-        validity({ from: params.validFrom }),
+        validity({ from: params.validFrom, until: params.validUntil }),
       ],
       { payer: this.wallet },
     );
@@ -374,11 +403,11 @@ export class LoanDesk {
     datum: LoanEscrowDatum;
     noteScript: string;
     notePolicyId: string;
-    settings: ProtocolSettingsValue;
   }): Promise<BuiltTx> {
     const now = await chainTime(this.provider);
     const validFrom = slotStart(this.builder, now);
-    return this.closeLoan({ ...params, action: "Repay", validFrom });
+    const validUntil = slotStart(this.builder, now + 60_000);
+    return this.closeLoan({ ...params, action: "Repay", validFrom, validUntil });
   }
 
   /**
@@ -391,12 +420,12 @@ export class LoanDesk {
     datum: LoanEscrowDatum;
     noteScript: string;
     notePolicyId: string;
-    settings: ProtocolSettingsValue;
   }): Promise<BuiltTx> {
-    const deadline = params.datum.openedAt + params.settings.loanTermSteps * this.interval;
+    const deadline = params.datum.openedAt + params.datum.termSteps * this.interval;
     const now = await chainTime(this.provider);
     const validFrom = slotStart(this.builder, Math.max(now, deadline + 1));
-    return this.closeLoan({ ...params, action: "Liquidate", validFrom });
+    const validUntil = slotStart(this.builder, validFrom + 60_000);
+    return this.closeLoan({ ...params, action: "Liquidate", validFrom, validUntil });
   }
 
   /** The note unit held by a wallet address, if any (for display/lookup). */

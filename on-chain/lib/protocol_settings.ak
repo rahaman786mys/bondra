@@ -51,15 +51,25 @@ pub fn read(
   envelope.settings
 }
 
-/// Interest owed on `principal` after `steps` coupon steps at the Settings
-/// rate. Integer division truncates toward zero; callers pass non-negative
-/// values.
-pub fn interest_owed(principal: Int, steps: Int, settings: ProtocolSettings) -> Int {
-  principal * settings.interest_bps_per_step * steps / 10_000
+/// Interest on `principal` after `steps` coupon steps at a *snapshot* rate.
+/// Integer division truncates toward zero; callers pass non-negative values.
+pub fn interest_with(principal: Int, rate_bps: Int, steps: Int) -> Int {
+  principal * rate_bps * steps / 10_000
 }
 
-/// Total debt (principal + interest) for a loan of `principal` that has
-/// elapsed `steps` coupon steps.
+/// Total debt at a snapshot rate: principal + linear interest.
+pub fn debt_with(principal: Int, rate_bps: Int, steps: Int) -> Int {
+  principal + interest_with(principal, rate_bps, steps)
+}
+
+/// Interest owed on `principal` after `steps` coupon steps at the Settings
+/// rate. Kept for tooling that quotes from live settings (the validators use
+/// the rate snapshot in the escrow datum instead).
+pub fn interest_owed(principal: Int, steps: Int, settings: ProtocolSettings) -> Int {
+  interest_with(principal, settings.interest_bps_per_step, steps)
+}
+
+/// Total debt (principal + interest) at the Settings rate.
 pub fn debt_of(principal: Int, steps: Int, settings: ProtocolSettings) -> Int {
-  principal + interest_owed(principal, steps, settings)
+  debt_with(principal, settings.interest_bps_per_step, steps)
 }

@@ -394,6 +394,7 @@ async function openLoanCmd(name: string, collateralAda: string, principalAda: st
     tokenName: name,
     collateral: BigInt(collateralAda) * ADA,
     principal: BigInt(principalAda) * ADA,
+    settings: state,
   });
   const txHash = await signSubmit(built, (h) => waitForTx(provider, h, address));
   if (bondraFile) {
@@ -469,8 +470,8 @@ async function closeLoanCmd(name: string, action: "Repay" | "Liquidate"): Promis
   }
   const address = await wallet.getChangeAddress();
   const built = action === "Repay"
-    ? await loan.repayLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId, settings: state })
-    : await loan.liquidateLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId, settings: state });
+    ? await loan.repayLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId })
+    : await loan.liquidateLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId });
   const txHash = await signSubmit(built, (h) => waitForTx(provider, h, address));
   console.log(`Loan ${action === "Repay" ? "repaid" : "liquidated"}. tx: ${txHash}`);
 }

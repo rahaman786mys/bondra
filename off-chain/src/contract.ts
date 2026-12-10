@@ -145,9 +145,15 @@ export async function findSettingsUtxo(
 export type LoanEscrowDatum = {
   borrower: string;
   tokenName: string;
+  /** The loan-note policy id this loan is bound to (pinned at open). */
+  notePolicy: string;
   principal: bigint;
   collateral: bigint;
   openedAt: number;
+  /** Settings rate snapshotted at open (basis points per step). */
+  rateBps: number;
+  /** Settings term snapshotted at open (coupon steps). */
+  termSteps: number;
 };
 
 /** `PoolDatum` — ctor 0, no fields. Marks lending-pool UTxOs at the desk. */
@@ -155,9 +161,18 @@ export function poolDatumData(): Data {
   return mConStr0([]);
 }
 
-/** `LoanEscrowDatum { borrower, token_name, principal, collateral, opened_at }`. */
+/** `LoanEscrowDatum { borrower, token_name, note_policy, principal, collateral, opened_at, rate_bps, term_steps }`. */
 export function loanEscrowDatumData(d: LoanEscrowDatum): Data {
-  return mConStr1([d.borrower, d.tokenName, d.principal, d.collateral, d.openedAt]);
+  return mConStr1([
+    d.borrower,
+    d.tokenName,
+    d.notePolicy,
+    d.principal,
+    d.collateral,
+    d.openedAt,
+    d.rateBps,
+    d.termSteps,
+  ]);
 }
 
 /** Desk redeemers: Repay 0 / Liquidate 1 / Settle 2 / Lend 3. */
@@ -217,22 +232,29 @@ export function decodeDeskDatum(
   const ctor = constrIndex(json);
   if (ctor === 0) return null; // PoolDatum
   if (ctor !== 1) throw new Error("UTxO datum is not a DeskDatum");
-  const [borrower, tokenName, principal, collateral, openedAt] = json.fields ?? [];
+  const [borrower, tokenName, notePolicy, principal, collateral, openedAt, rateBps, termSteps] =
+    json.fields ?? [];
   if (
     borrower?.bytes === undefined ||
     tokenName?.bytes === undefined ||
+    notePolicy?.bytes === undefined ||
     principal?.int === undefined ||
     collateral?.int === undefined ||
-    openedAt?.int === undefined
+    openedAt?.int === undefined ||
+    rateBps?.int === undefined ||
+    termSteps?.int === undefined
   ) {
     throw new Error("LoanEscrowDatum has an unexpected shape");
   }
   return {
     borrower: borrower.bytes,
     tokenName: tokenName.bytes,
+    notePolicy: notePolicy.bytes,
     principal: BigInt(principal.int),
     collateral: BigInt(collateral.int),
     openedAt: Number(openedAt.int),
+    rateBps: Number(rateBps.int),
+    termSteps: Number(termSteps.int),
   };
 }
 

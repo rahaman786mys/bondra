@@ -41,13 +41,19 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
   const debtAtMaturity = principal * 1_000_000 + interest;
   const utilisation = Math.round((borrowed / Math.max(1, borrowed + pool)) * 100);
 
-  // Does the loan book pay the coupons? Interest settled per step against the
-  // coupons scheduled for the next step (the vault's reserve is separate).
+  // Coupons are PREFUNDED: the vault's reserve is the payout source. This
+  // panel compares that reserve with everything still owed across outstanding
+  // certificates. Loan interest grows the pool (governance can top the reserve
+  // up); it is not the payout source itself.
   const activeBonds = demoState.bonds.filter((b) => !b.principalRedeemed);
   const couponsPerStep = activeBonds.length * COUPON_PER_STEP;
-  const stepIncome = Math.floor((borrowed * params.interestBpsPerStep) / 10_000);
-  const coverage = couponsPerStep === 0 ? null : stepIncome / couponsPerStep;
-  const barMax = Math.max(stepIncome, couponsPerStep, 1);
+  const reserve = demoState.bondVault;
+  const outstanding = activeBonds.reduce((acc, b) => {
+    const remaining = b.coupons.slice(b.claimed).reduce((x, y) => x + y, 0);
+    return acc + remaining + (b.principalRedeemed ? 0 : b.principal);
+  }, 0);
+  const coverage = outstanding === 0 ? null : reserve / outstanding;
+  const barMax = Math.max(reserve, outstanding, 1);
 
   const run = async (title: string, fn: () => Promise<string | null>) => {
     setTx({ title, stage: "building", simulated: !liveMode });
@@ -92,9 +98,10 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
           The other side of the <em>desk</em>.
         </h1>
         <p className="lede">
-          Pool ADA is lent against overcollateralized escrows. Interest is linear per coupon step and
-          settles into the pool, which is what pays the certificates. Liquidation on an ADA-only desk
-          settles the debt and returns the collateral — it never seizes it.
+          Pool ADA is lent against overcollateralised escrows. Interest is linear per coupon step
+          and settles into the pool; coupons themselves are paid from the vault's prefunded reserve,
+          which governance can top up from the pool. Liquidation recovers the debt from the
+          collateral and returns only the remainder — it never seizes the whole lock-up.
         </p>
       </div>
 
@@ -196,47 +203,47 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
 
             <div className="sheet">
               <div className="sheet-head">
-                <h2 className="sheet-title">Coupon coverage</h2>
+                <h2 className="sheet-title">Coupon reserve</h2>
                 <span className={`chip ${coverage === null ? "plain" : coverage >= 1 ? "green" : "verm"}`}>
-                  {coverage === null ? "no bonds" : coverage >= 1 ? "covered" : "shortfall"}
+                  {coverage === null ? "no bonds" : coverage >= 1 ? "fully prefunded" : "underfunded"}
                 </span>
               </div>
               <div className="stack" style={{ gap: 10 }}>
                 <div className="cover-row">
-                  <span className="label">interest / step</span>
+                  <span className="label">vault reserve</span>
                   <div className="cover-bar">
                     <motion.i
                       initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, (stepIncome / barMax) * 100)}%` }}
+                      animate={{ width: `${Math.min(100, (reserve / barMax) * 100)}%` }}
                       transition={{ duration: 0.8, ease: "easeOut" }}
                       style={{ background: "var(--green)" }}
                     />
                   </div>
-                  <span className="val">{ada(stepIncome)} ADA</span>
+                  <span className="val">{ada(reserve)} ADA</span>
                 </div>
                 <div className="cover-row">
-                  <span className="label">coupons / step</span>
+                  <span className="label">still owed</span>
                   <div className="cover-bar">
                     <motion.i
                       initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, (couponsPerStep / barMax) * 100)}%` }}
+                      animate={{ width: `${Math.min(100, (outstanding / barMax) * 100)}%` }}
                       transition={{ duration: 0.8, ease: "easeOut", delay: 0.1 }}
                       style={{ background: "var(--verm)" }}
                     />
                   </div>
-                  <span className="val">{ada(couponsPerStep)} ADA</span>
+                  <span className="val">{ada(outstanding)} ADA</span>
                 </div>
                 <div className="spread" style={{ marginTop: 2 }}>
-                  <span className="mini-label">coverage ratio</span>
+                  <span className="mini-label">reserve / obligations</span>
                   <span className="num" style={{ fontSize: 15, fontWeight: 600 }}>
                     {coverage === null ? "—" : `${(coverage * 100).toFixed(0)}%`}
                   </span>
                 </div>
               </div>
               <div className="note" style={{ marginTop: 12 }}>
-                Interest on open notes at the current Settings rate versus the coupons maturing in
-                the next step. The demo vault also holds a reserve; a deployment funds coupons from
-                interest plus vault top-ups.
+                Coupons are prefunded: the vault reserve pays them (deposits and top-ups fund it).
+                The loan desk is separate — its interest grows the pool, which governance can use to
+                top the reserve up. The demo shows both balances side by side.
               </div>
             </div>
 
@@ -267,7 +274,7 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
             <h2 className="sheet-title">Open positions</h2>
             <span className="mini-label">{liveMode ? "read from live escrows" : "simulated book"}</span>
           </div>
-          <div style={{ overflowX: "auto" }}>
+          <div className="positions-table" style={{ overflowX: "auto" }}>
             <table className="ledger" style={{ minWidth: 720 }}>
               <thead>
                 <tr>
@@ -285,9 +292,9 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                 {liveMode
                   ? live!.snapshot!.escrows.map((e) => {
                       const d = e.datum;
-                      const steps = stepsElapsed(d.openedAt, liveInterval, params.loanTermSteps, t);
-                      const debt = d.principal + (d.principal * BigInt(params.interestBpsPerStep) * BigInt(steps)) / 10_000n;
-                      const deadline = d.openedAt + params.loanTermSteps * liveInterval;
+                      const steps = stepsElapsed(d.openedAt, liveInterval, d.termSteps, t);
+                      const debt = d.principal + (d.principal * BigInt(d.rateBps) * BigInt(steps)) / 10_000n;
+                      const deadline = d.openedAt + d.termSteps * liveInterval;
                       const after = t >= deadline + 1;
                       const isMine = d.borrower === live!.snapshot!.keyHash;
                       const label = live!.session.labelForTokenHex(d.tokenName);
@@ -298,7 +305,7 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td>{isMine ? "you" : d.borrower.slice(0, 8) + "…"}</td>
                           <td className="num">{ada(d.collateral)}</td>
                           <td className="num">{ada(d.principal)}</td>
-                          <td className="num">{steps}/{params.loanTermSteps}</td>
+                          <td className="num">{steps}/{d.termSteps}</td>
                           <td className="num">{ada(debt)}</td>
                           <td className="num">{after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
@@ -350,6 +357,78 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                 ) : null}
               </tbody>
             </table>
+          </div>
+
+          <div className="positions-cards">
+            {liveMode
+              ? live!.snapshot!.escrows.map((e) => {
+                  const d = e.datum;
+                  const steps = stepsElapsed(d.openedAt, liveInterval, d.termSteps, t);
+                  const debt = d.principal + (d.principal * BigInt(d.rateBps) * BigInt(steps)) / 10_000n;
+                  const deadline = d.openedAt + d.termSteps * liveInterval;
+                  const after = t >= deadline + 1;
+                  const isMine = d.borrower === live!.snapshot!.keyHash;
+                  const label = live!.session.labelForTokenHex(d.tokenName);
+                  return (
+                    <div className="sheet thin" key={`${e.utxo.txHash}#${e.utxo.outputIndex}`}>
+                      <div className="spread">
+                        <span className="num small">{d.tokenName.slice(0, 10)}…</span>
+                        <span className="chip plain" style={{ transform: "none" }}>{isMine ? "you" : d.borrower.slice(0, 8) + "…"}</span>
+                      </div>
+                      <div className="serif" style={{ fontSize: 24, marginTop: 6 }}>
+                        {ada(d.principal)} ADA <span className="dim small">borrowed</span>
+                      </div>
+                      <div className="dim small" style={{ marginTop: 2 }}>
+                        {ada(d.collateral)} ADA locked · {ada(debt)} ADA due ·{" "}
+                        {after ? "deadline passed" : countdown(deadline - t)}
+                      </div>
+                      <div style={{ marginTop: 10 }}>
+                        {isMine ? (
+                          <button className="btn primary small" disabled={paused || !label} onClick={() => void run("Repay loan", () => live!.session.repay(label!))}>
+                            Repay {ada(debt)} ADA
+                          </button>
+                        ) : after ? (
+                          <button className="btn small" disabled={paused || !label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!))}>
+                            Liquidate
+                          </button>
+                        ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
+                      </div>
+                    </div>
+                  );
+                })
+              : demoState.loans.map((loan) => {
+                  const closed = Boolean(loan.repaidAt || loan.liquidatedAt);
+                  const debt = debtOf(loan, demoState.params, loanStepMs, t);
+                  const deadline = deadlineOf(loan, demoState.params, loanStepMs);
+                  const after = t >= deadline + 1;
+                  const isMine = loan.borrower === demoState.persona;
+                  return (
+                    <div className="sheet thin" key={loan.id} style={{ opacity: closed ? 0.45 : 1 }}>
+                      <div className="spread">
+                        <span className="num small">{loan.tokenName}</span>
+                        <span className="chip plain" style={{ transform: "none" }}>{isMine ? "you" : loan.ownerLabel ?? "desk"}</span>
+                      </div>
+                      <div className="serif" style={{ fontSize: 24, marginTop: 6 }}>
+                        {ada(loan.principal)} ADA <span className="dim small">borrowed</span>
+                      </div>
+                      <div className="dim small" style={{ marginTop: 2 }}>
+                        {ada(loan.collateral)} ADA locked · {ada(debt)} ADA due ·{" "}
+                        {closed ? (loan.repaidAt ? "repaid" : "liquidated") : after ? "deadline passed" : countdown(deadline - t)}
+                      </div>
+                      <div style={{ marginTop: 10 }}>
+                        {closed ? <span className="faint small">—</span> : isMine ? (
+                          <button className="btn primary small" disabled={paused} onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                            Repay {ada(debt)} ADA
+                          </button>
+                        ) : after ? (
+                          <button className="btn small" disabled={paused} onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                            Liquidate
+                          </button>
+                        ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
+                      </div>
+                    </div>
+                  );
+                })}
           </div>
         </div>
       </Reveal>
