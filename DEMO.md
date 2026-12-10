@@ -135,12 +135,15 @@ proposals (today propose/apply is the library's delay lifecycle).
 `just frontend` → open http://localhost:4173 → **Live**. Without a wallet, use
 **preprod board** to read the live Settings, pool and loans; to transact, **connect wallet**. Any
 CIP-30 extension works (Eternl, Lace, Nami). The local preview proxies Koios
-same-origin; the hosted GitHub Pages build is the simulated demo only.
+(and Blockfrost, when a key is set) same-origin; the hosted GitHub Pages build
+is the simulated demo only.
 
 ## Live deployment (optional for the demo)
 
 `npx tsx src/cli.ts ui-config` writes `ui/public/deployment.json` from `.env`,
-`settings.json` and `bondra.json`; restart the UI and pick **Live**, then connect a
-CIP-30 wallet. Everything in live mode builds the same transactions the CLI and the
-integration suite prove — Settings reads, pool funding, open/repay/liquidate, and
-settings propose → apply.
+`settings.json` and `bondra.json`. The file carries a same-origin provider path
+(`/koios` or `/blockfrost`), never a key: serve through `just frontend` so the
+proxy exists, restart the UI and pick **Live**, then connect a CIP-30 wallet.
+Everything in live mode builds the same transactions the CLI and the integration
+suite prove — Settings reads, pool funding, open/repay/liquidate, and settings
+propose → apply.

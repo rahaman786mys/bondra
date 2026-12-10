@@ -206,21 +206,35 @@ export class LoanDesk {
    * `opened_at` is the slot-aligned upper validity bound (so the interest
    * clock starts exactly at the slot the tx lands in).
    *
+   * `seed` is chosen by the caller and must be the SAME UTxO it used to derive
+   * the note script (`LoanDeskContract.getNoteScripts`): the policy id depends
+   * on that out-ref, so deriving from one UTxO and spending another would mint
+   * a note nobody can burn. The builder fails loudly if the seed is gone.
+   *
    * The note ends in the borrower's wallet. Returns the built UNSIGNED tx.
    */
   async openLoan(params: {
     tokenName: string;
     collateral: bigint;
     principal: bigint;
+    /** The seed UTxO the caller used to derive the note policy. */
+    seed: SeedUtxo;
     /** Live settings: the rate and term are snapshotted into the escrow. */
     settings: ProtocolSettingsValue;
   }): Promise<BuiltTx> {
     const tokenNameHex = loanTokenName(params.tokenName);
     const { deskScript, deskAddress, deskHash } = this.scripts;
     const { utxos, changeAddress } = await this.builder.readPayer(this.wallet);
-    const seed = utxos[0];
-    if (seed === undefined) throw new Error("No UTxOs found in wallet");
-    const seedRef: SeedUtxo = { txHash: seed.txHash, outputIndex: seed.outputIndex };
+    const seed = utxos.find(
+      (u) => u.txHash === params.seed.txHash && u.outputIndex === params.seed.outputIndex,
+    );
+    if (seed === undefined) {
+      throw new Error(
+        "The seed UTxO chosen for this loan is no longer in the wallet; " +
+          "open again so the note policy and the spent seed match.",
+      );
+    }
+    const seedRef: SeedUtxo = { txHash: params.seed.txHash, outputIndex: params.seed.outputIndex };
     const noteScript = this.desk.noteCbor(tokenNameHex, seedRef, deskHash);
     const notePolicyId = resolveScriptHash(noteScript, LANGUAGE_VERSION);
 

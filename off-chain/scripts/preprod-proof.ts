@@ -59,6 +59,7 @@ const open = await loan.openLoan({
   tokenName,
   collateral: 150_000_000n,
   principal: 50_000_000n,
+  seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
   settings: await settings.read(),
 });
 await open.sign();
@@ -78,7 +79,6 @@ const repay = await loan.repayLoan({
   datum: escrow.datum,
   noteScript: note.noteScript,
   notePolicyId: note.notePolicyId,
-  settings: state,
 });
 await repay.sign();
 await repay.submit();

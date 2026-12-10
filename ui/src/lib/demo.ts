@@ -391,7 +391,7 @@ class DemoStore {
     const s = this.state;
     const loan = s.loans.find((l) => l.id === id);
     if (!loan || loan.repaidAt || loan.liquidatedAt) return { ok: false, error: "Loan is not open." };
-    if (s.params.paused) return { ok: false, error: "Protocol is paused: settlement is disabled." };
+    // Pause gates new risk only; repayment is always available.
     const debt = debtOf(loan, s.params, s.stepMs, now());
     if (debt > s.balance + loan.collateral) return { ok: false, error: "Insufficient balance to repay." };
     this.set((s0) => {
@@ -417,15 +417,17 @@ class DemoStore {
     if (!loan || loan.repaidAt || loan.liquidatedAt) return { ok: false, error: "Loan is not open." };
     const deadline = loan.openedAt + s.params.loanTermSteps * s.stepMs;
     if (now() < deadline + 1) return { ok: false, error: "Deadline has not passed yet." };
-    if (s.params.paused) return { ok: false, error: "Protocol is paused: settlement is disabled." };
+    // Pause gates new risk only; liquidation is always available.
     const debt = debtOf(loan, s.params, s.stepMs, now());
+    if (debt > loan.collateral) return { ok: false, error: "Debt exceeds the collateral." };
     this.set((s0) => {
       const loans = s0.loans.map((l) => (l.id === id ? { ...l, liquidatedAt: now() } : l));
-      const s1 = { ...s0, loans, pool: s0.pool + debt, balance: s0.balance + loan.collateral };
+      // The keeper gets no bounty; the pool takes the debt from the collateral
+      // and the borrower keeps the remainder. The keeper's balance is unchanged.
       return this.log(
-        s1,
+        { ...s0, loans, pool: s0.pool + debt },
         "Liquidate",
-        `keeper settled ${(debt / 1e6).toFixed(2)} ADA to the pool · collateral returned`,
+        `${(debt / 1e6).toFixed(2)} ADA recovered from collateral · ${((loan.collateral - debt) / 1e6).toFixed(2)} ADA remainder to borrower`,
       );
     });
     return { ok: true };

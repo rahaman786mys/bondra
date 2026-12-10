@@ -2,7 +2,7 @@
   "network": "preview",
   "provider": {
     "kind": "blockfrost",
-    "projectId": "previewXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+    "baseUrl": "/blockfrost"
   },
   "settings": {
     "seedUtxo": {

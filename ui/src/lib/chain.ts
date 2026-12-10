@@ -216,31 +216,39 @@ export class LiveSession {
 
   /**
    * Open a loan and remember the note's one-shot parameterisation (the seed
-   * UTxO is unrecoverable from chain later, so closing requires it).
+   * UTxO is unrecoverable from chain later, so closing requires it). The same
+   * seed is handed to the builder — deriving the policy from one UTxO and
+   * spending another would mint a note that can never burn.
    */
   async openLoan(params: { tokenName: string; collateralAda: number; principalAda: number }): Promise<string> {
     const { utxos } = await this.desk.txBuilder.readPayer(this.wallet);
     const seed = utxos[0];
     if (!seed) throw new Error("Wallet has no UTxOs to seed the note policy.");
+    const seedRef = { txHash: seed.txHash, outputIndex: seed.outputIndex };
     const tokenHex = toHex(params.tokenName);
-    const { noteScript, notePolicyId } = this.desk.getNoteScripts(tokenHex, {
-      txHash: seed.txHash,
-      outputIndex: seed.outputIndex,
-    });
+    const { noteScript, notePolicyId } = this.desk.getNoteScripts(tokenHex, seedRef);
     const state = await this.settings.read();
     const built = await this.loan.openLoan({
       tokenName: params.tokenName,
       collateral: BigInt(Math.round(params.collateralAda * 1_000_000)),
       principal: BigInt(Math.round(params.principalAda * 1_000_000)),
+      seed: seedRef,
       settings: state,
     });
     const txHash = await this.submit(built);
-    rememberNote(params.tokenName, { noteScript, notePolicyId, tokenHex, txHash });
+    // Key by the full asset unit: two loans can share a label, never a unit.
+    rememberNote(notePolicyId + tokenHex, {
+      noteScript,
+      notePolicyId,
+      tokenHex,
+      tokenName: params.tokenName,
+      txHash,
+    });
     return txHash;
   }
 
-  private requireNote(tokenName: string) {
-    const note = loadNote(tokenName);
+  private requireNote(tokenName: string, tokenHex?: string) {
+    const note = loadNote(tokenName, tokenHex);
     if (!note) {
       throw new Error(
         `This browser does not hold the note's parameterisation for "${tokenName}". ` +
@@ -252,15 +260,15 @@ export class LiveSession {
 
   /** The loan label under which this browser stored a note, by its token hex. */
   labelForTokenHex(tokenHex: string): string | undefined {
-    for (const [label, note] of Object.entries(loadAllNotes())) {
-      if (note.tokenHex === tokenHex) return label;
+    for (const note of Object.values(loadAllNotes())) {
+      if (note.tokenHex === tokenHex) return note.tokenName;
     }
     return undefined;
   }
 
-  async repay(tokenName: string): Promise<string> {
-    const tokenHex = toHex(tokenName);
-    const note = this.requireNote(tokenName);
+  async repay(tokenName: string, tokenHexArg?: string): Promise<string> {
+    const tokenHex = tokenHexArg ?? toHex(tokenName);
+    const note = this.requireNote(tokenName, tokenHex);
     const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
     if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const built = await this.loan.repayLoan({
@@ -272,9 +280,9 @@ export class LiveSession {
     return this.submit(built);
   }
 
-  async liquidate(tokenName: string): Promise<string> {
-    const tokenHex = toHex(tokenName);
-    const note = this.requireNote(tokenName);
+  async liquidate(tokenName: string, tokenHexArg?: string): Promise<string> {
+    const tokenHex = tokenHexArg ?? toHex(tokenName);
+    const note = this.requireNote(tokenName, tokenHex);
     const escrow = await this.loan.escrowForUnit(note.notePolicyId + tokenHex);
     if (!escrow) throw new Error(`No open escrow named ${tokenName}.`);
     const built = await this.loan.liquidateLoan({
@@ -323,26 +331,58 @@ export function unitFor(tokenHex: string): string {
   return note ? note.notePolicyId + tokenHex : tokenHex;
 }
 
-type StoredNote = { noteScript: string; notePolicyId: string; tokenHex: string; txHash?: string };
+type StoredNote = {
+  noteScript: string;
+  notePolicyId: string;
+  tokenHex: string;
+  /** The human label used at open time (legacy records used it as the key). */
+  tokenName: string;
+  txHash?: string;
+};
 
 const NOTES_KEY = "bondra.notes.v1";
 
+/**
+ * Notes are keyed by the full asset unit (policy id + token hex). Keying by
+ * the label let a second loan with the same name overwrite the first record,
+ * which made the first loan impossible to close in this browser.
+ */
 function loadAllNotes(): Record<string, StoredNote> {
   try {
-    return JSON.parse(localStorage.getItem(NOTES_KEY) ?? "{}") as Record<string, StoredNote>;
+    const raw = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "{}") as Record<
+      string,
+      Partial<StoredNote> & { tokenName?: string }
+    >;
+    const notes: Record<string, StoredNote> = {};
+    for (const [key, note] of Object.entries(raw)) {
+      if (!note.notePolicyId || !note.tokenHex || !note.noteScript) continue;
+      // Legacy records were keyed by the label and had no tokenName.
+      const tokenName = note.tokenName ?? key;
+      notes[note.notePolicyId + note.tokenHex] = {
+        noteScript: note.noteScript,
+        notePolicyId: note.notePolicyId,
+        tokenHex: note.tokenHex,
+        tokenName,
+        txHash: note.txHash,
+      };
+    }
+    return notes;
   } catch {
     return {};
   }
 }
 
-function rememberNote(tokenName: string, note: StoredNote): void {
+function rememberNote(unit: string, note: StoredNote): void {
   const all = loadAllNotes();
-  all[tokenName] = note;
+  all[unit] = note;
   localStorage.setItem(NOTES_KEY, JSON.stringify(all));
 }
 
-export function loadNote(tokenName: string): StoredNote | undefined {
-  return loadAllNotes()[tokenName];
+/** A stored note by label, disambiguated by token hex when two loans share a name. */
+export function loadNote(tokenName: string, tokenHex?: string): StoredNote | undefined {
+  const notes = Object.values(loadAllNotes());
+  if (tokenHex !== undefined) return notes.find((n) => n.tokenHex === tokenHex);
+  return notes.find((n) => n.tokenName === tokenName);
 }
 
 /** Read-only preprod state: no wallet, no signing. */

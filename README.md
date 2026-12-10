@@ -182,10 +182,14 @@ just -f off-chain/Justfile bond-init       # apply the bond, create + fund the v
 cd off-chain && npx tsx src/cli.ts ui-config  # writes ui/public/deployment.json
 ```
 
-`ui-config` derives the file from `.env`, `settings.json` and `bondra.json`. With it
-present, the UI reads the live Settings datum and pool and builds real transactions
-through the same builders the CLI and the integration tests use. The schema is
-documented by [`ui/public/deployment.example.json`](ui/public/deployment.example.json).
+`ui-config` derives the file from `.env`, `settings.json` and `bondra.json`. The
+file names the network, a same-origin provider path (`/koios` or `/blockfrost`)
+and the Settings identity — never a mnemonic or a provider key. Serve the app
+through `just frontend` (or any server that proxies those paths) so the browser
+can reach the indexer. With the file present, the UI reads the live Settings
+datum and pool and builds real transactions through the same builders the CLI
+and the integration tests use. The schema is documented by
+[`ui/public/deployment.example.json`](ui/public/deployment.example.json).
 
 ## What is proven
 

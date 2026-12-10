@@ -222,8 +222,11 @@ export async function createWalletFromEnv(env: BondraEnv): Promise<{
  * Persisted Bondra deployment (bondra.json): the CIP-113 core genesis
  * one-shot refs + bond config, so later processes re-derive the same
  * scripts and refetch the ref UTxOs from chain. Public chain data only —
- * safe to commit. `notes` records, per loan token name, the note script
- * parameters captured at open (needed to burn on close).
+ * safe to commit. `notes` records, per loan note **unit** (policy id + token
+ * name), the note script parameters captured at open (needed to burn on
+ * close). Keying by the unit keeps two loans that share a label from
+ * overwriting each other; legacy label-keyed records are found by scanning
+ * their `unit`.
  */
 export type BondraDeploymentFile = {
   coreConfig: CoreConfig;

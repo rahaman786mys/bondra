@@ -310,11 +310,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td className="num">{after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
                             {isMine ? (
-                              <button className="btn primary small" disabled={paused || !label} onClick={() => void run("Repay loan", () => live!.session.repay(label!))}>
+                              <button className="btn primary small" disabled={!label} onClick={() => void run("Repay loan", () => live!.session.repay(label!, d.tokenName))}>
                                 Repay
                               </button>
                             ) : after ? (
-                              <button className="btn small" disabled={paused || !label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!))}>
+                              <button className="btn small" disabled={!label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!, d.tokenName))}>
                                 Liquidate
                               </button>
                             ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -340,11 +340,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td className="num">{closed ? <span className="faint">{loan.repaidAt ? "repaid" : "liquidated"}</span> : after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
                             {closed ? <span className="faint">—</span> : isMine ? (
-                              <button className="btn primary small" disabled={paused} onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                              <button className="btn primary small" onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
                                 Repay {ada(debt)} ADA
                               </button>
                             ) : after ? (
-                              <button className="btn small" disabled={paused} onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                              <button className="btn small" onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
                                 Liquidate
                               </button>
                             ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -384,11 +384,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       </div>
                       <div style={{ marginTop: 10 }}>
                         {isMine ? (
-                          <button className="btn primary small" disabled={paused || !label} onClick={() => void run("Repay loan", () => live!.session.repay(label!))}>
+                          <button className="btn primary small" disabled={!label} onClick={() => void run("Repay loan", () => live!.session.repay(label!, d.tokenName))}>
                             Repay {ada(debt)} ADA
                           </button>
                         ) : after ? (
-                          <button className="btn small" disabled={paused || !label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!))}>
+                          <button className="btn small" disabled={!label} onClick={() => void run("Liquidate", () => live!.session.liquidate(label!, d.tokenName))}>
                             Liquidate
                           </button>
                         ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -417,11 +417,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       </div>
                       <div style={{ marginTop: 10 }}>
                         {closed ? <span className="faint small">—</span> : isMine ? (
-                          <button className="btn primary small" disabled={paused} onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                          <button className="btn primary small" onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
                             Repay {ada(debt)} ADA
                           </button>
                         ) : after ? (
-                          <button className="btn small" disabled={paused} onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                          <button className="btn small" onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
                             Liquidate
                           </button>
                         ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}

@@ -129,6 +129,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
       tokenName: "loan1",
       collateral: 2_000_000n,
       principal: 1_000_000n,
+      seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
       settings: state,
     });
     await waitForTx(provider, await signAndSubmit(open));
@@ -187,11 +188,15 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const loan = new LoanDesk({ provider, network, wallet, desk, interval });
     await waitForTx(provider, await signAndSubmit(await loan.fundPool(100_000_000n)));
 
+    const { TxBuilder } = await import("@meshsdk/core");
+    const { utxos } = await new TxBuilder({ network, provider }).readPayer(wallet);
+    const seed = utxos[0]!;
     await expect(
       loan.openLoan({
         tokenName: "loanX",
         collateral: 2_000_000n,
         principal: 1_000_000n,
+        seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
         settings: await settings.read(),
       }),
     ).rejects.toThrow();

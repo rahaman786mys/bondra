@@ -372,35 +372,45 @@ async function fundPool(ada: string): Promise<void> {
 }
 
 async function openLoanCmd(name: string, collateralAda: string, principalAda: string): Promise<void> {
-  const { loan, provider, wallet, bondraFile, settings } = await connect();
+  const { loan, provider, wallet, bondraFile, settings, network } = await connect();
   const state = await settings.read();
   if (state.paused) throw new Error("Protocol is paused.");
   const address = await wallet.getChangeAddress();
-  // Capture note scripts BEFORE opening: openLoan seeds the note policy
-  // with the first payer UTxO, so derive with the same seed here.
-  const { TxBuilder } = await import("@meshsdk/core");
-  const network = (await connect()).network;
+  // Derive the note policy from the exact seed UTxO the builder will spend;
+  // openLoan takes that same out-ref and fails if it is gone.
+  const { TxBuilder, resolveScriptHash } = await import("@meshsdk/core");
   const builder = new TxBuilder({ network, provider });
   const { utxos } = await builder.readPayer(wallet);
   const seed = utxos[0];
   if (!seed) throw new Error("No UTxOs found in wallet");
+  const seedRef = { txHash: seed.txHash, outputIndex: seed.outputIndex };
   const { loanTokenName } = await import("./loan.js");
   const tokenHex = loanTokenName(name);
   const { deskHash } = loan.scripts;
-  const noteScript = loan.desk.noteCbor(tokenHex, { txHash: seed.txHash, outputIndex: seed.outputIndex }, deskHash);
-  const { resolveScriptHash } = await import("@meshsdk/core");
+  const noteScript = loan.desk.noteCbor(tokenHex, seedRef, deskHash);
   const notePolicyId = resolveScriptHash(noteScript, "V3");
   const built = await loan.openLoan({
     tokenName: name,
     collateral: BigInt(collateralAda) * ADA,
     principal: BigInt(principalAda) * ADA,
+    seed: seedRef,
     settings: state,
   });
   const txHash = await signSubmit(built, (h) => waitForTx(provider, h, address));
   if (bondraFile) {
-    bondraFile.notes[name] = { noteScript, notePolicyId, unit: notePolicyId + tokenHex };
+    // Key by the full asset unit: two loans can share a label, never a unit.
+    bondraFile.notes[notePolicyId + tokenHex] = {
+      noteScript,
+      notePolicyId,
+      unit: notePolicyId + tokenHex,
+    };
     saveBondraDeployment(bondraFile);
     console.log("Note scripts recorded in bondra.json.");
+  } else {
+    console.warn(
+      "bondra.json is missing: the note parameterisation was not recorded. " +
+        "Closing this loan later needs the seed UTxO printed by the open transaction.",
+    );
   }
   console.log(`Loan opened. tx: ${txHash}`);
   console.log(`Close it with: repay ${name} | liquidate ${name}`);
@@ -418,10 +428,16 @@ async function uiConfig(): Promise<void> {
     throw new Error(`No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: npx tsx src/cli.ts settings-init`);
   }
   const bondraFile = loadBondraDeployment();
+  // Never write a key or a keyed URL into the public deployment file. Both
+  // providers are reached through same-origin proxies served by `just
+  // frontend`; the Blockfrost key is injected into the proxy request
+  // server-side from the environment.
   const provider =
     env.provider.kind === "yaci"
       ? { kind: "yaci", url: env.provider.url, adminUrl: env.provider.adminUrl }
-      : { kind: "blockfrost", projectId: env.provider.url };
+      : env.provider.kind === "koios"
+        ? { kind: "koios", url: "/koios" }
+        : { kind: "blockfrost", baseUrl: "/blockfrost" };
   const config = {
     network: env.provider.kind === "yaci" ? "devnet" : env.network,
     provider,
@@ -441,26 +457,39 @@ async function uiConfig(): Promise<void> {
   writeFileSync(target, `${JSON.stringify(config, null, 2)}\n`);
   console.log(`Wrote ${target}. The UI switches to live mode when it is served.`);
   console.log("No secrets are written: the deployment names only public chain data.");
+  console.log("Serve it with `just frontend` so the /koios and /blockfrost proxies are available.");
 }
 
 async function closeLoanCmd(name: string, action: "Repay" | "Liquidate"): Promise<void> {
-  const { loan, provider, wallet, settings, bondraFile } = await connect();
+  const { loan, provider, wallet, bondraFile } = await connect();
   if (!bondraFile) throw new Error("bondra.json missing");
   const { loanTokenName } = await import("./loan.js");
-  const state = await settings.read();
-  // Find the escrow by scanning desk UTxOs for the token name.
+  // Find the escrow by token name, then bind it to the note record by its
+  // full asset unit — the label alone is ambiguous if a name was reused.
   const { deskAddress } = loan.scripts;
   const { decodeDeskDatum } = await import("./contract.js");
   const tokenHex = loanTokenName(name);
   const utxos = await provider.fetchAddressUTxOs(deskAddress);
-  const escrow = utxos.find((u) => {
-    if (!u.output.plutusData) return false;
-    const d = decodeDeskDatum(u.output.plutusData);
-    return d?.tokenName === tokenHex;
-  });
-  if (!escrow) throw new Error(`No open escrow named ${name}.`);
-  const datum = decodeDeskDatum(escrow.output.plutusData!)!;
-  const note = bondraFile.notes[name];
+  const matches = utxos
+    .map((utxo) => ({
+      utxo,
+      datum: utxo.output.plutusData ? decodeDeskDatum(utxo.output.plutusData) : null,
+    }))
+    .filter((m) => m.datum?.tokenName === tokenHex);
+  if (matches.length === 0) throw new Error(`No open escrow named ${name}.`);
+
+  const recorded = (unit: string) =>
+    bondraFile.notes[unit] ?? Object.values(bondraFile.notes).find((n) => n.unit === unit);
+  const withNote = matches.filter((m) => recorded(m.datum!.notePolicy + m.datum!.tokenName));
+  if (withNote.length > 1) {
+    throw new Error(
+      `Multiple open escrows named "${name}" match recorded notes; ` +
+        "close them from the web UI, which selects by unit.",
+    );
+  }
+  const chosen = withNote[0] ?? matches[0];
+  const datum = chosen.datum!;
+  const note = recorded(datum.notePolicy + datum.tokenName);
   if (!note) {
     throw new Error(
       `Note scripts for loan "${name}" were not recorded at open time. ` +
@@ -468,6 +497,7 @@ async function closeLoanCmd(name: string, action: "Repay" | "Liquidate"): Promis
         "loans opened elsewhere must be closed from the web UI with the open tx seed.",
     );
   }
+  const escrow = chosen.utxo;
   const address = await wallet.getChangeAddress();
   const built = action === "Repay"
     ? await loan.repayLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId })
