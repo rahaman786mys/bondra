@@ -213,7 +213,7 @@ def build():
     d.title("changes hands.", size=40, y=H - 196)
     d.title("Its unclaimed", size=40, y=H - 242)
     d.title("coupons and principal", size=40, y=H - 288)
-    d.title("claim follow.", size=40, y=H - 334)
+    d.title("claim follow it.", size=40, y=H - 334)
     d.para(
         "The certificate carries the unclaimed coupons and the principal claim. When it changes "
         "hands, those rights go to the new holder.",
@@ -456,7 +456,7 @@ def build():
     d.link("rahaman786mys.github.io/bondra", DEMO, M + 100, 144, size=9)
 
     d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
-    d.c.drawString(M, 106, "THE CERTIFICATE CHANGES HANDS · THE REMAINING PAYMENTS FOLLOW")
+    d.c.drawString(M, 106, "THE CERTIFICATE CHANGES HANDS · UNCLAIMED COUPONS AND PRINCIPAL FOLLOW")
     d.footer("06 · CLOSE")
     d.end()
 
