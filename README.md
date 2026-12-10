@@ -9,14 +9,15 @@ Nami) runs locally with `just frontend`: that preview serves `deployment.json` a
 proxies Koios same-origin (browsers get no CORS from Koios directly). The CI job
 above runs the full devnet suite.
 
-**Fixed-term, transferable bonds on Cardano — with a lending desk that funds the coupons.**
+**Fixed-term, transferable bonds on Cardano — prefunded coupons, plus a separate loan desk.**
 
 Bondra is a DeFi protocol built on IOG's [contracts-library](https://github.com/input-output-hk/contracts-library)
 (beta) plus a purpose-written Aiken loan desk. A lender deposits ADA and receives a
-**transferable CIP-113 bond certificate** carrying a baked coupon schedule. The same
-desk lends ADA out against overcollateralized loan escrows; interest settles into the
-pool, where it backs the coupons. Every term — schedule, deadline, LTV, settlement —
-is enforced by validators, not by promises.
+**transferable CIP-113 bond certificate** carrying a prefunded coupon schedule (the
+issuer/sponsor funds the vault reserve). Separately, pool ADA is lent against
+overcollateralised escrows; interest grows the pool and can top the reserve up through
+governance. Every term — schedule, deadline, LTV, settlement — is enforced by
+validators, not by promises.
 
 > Built for the **Cardano DevX Hackathon** (Dec 2026). The on-chain loan desk, the
 > off-chain builders and the web UI in this repository are Bondra's own work; the

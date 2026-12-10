@@ -176,7 +176,7 @@ def build():
     d.kicker("BONDRA PROTOCOL · CARDANO")
     d.title("Fixed-term bonds, on chain.", size=56, y=H - 170, italic_part="on chain.")
     d.para(
-        "A transferable bond certificate with baked coupons and a lending desk that funds them. "
+        "A transferable bond certificate with prefunded coupons, plus a separate loan desk. "
         "Composed on IOG's contracts-library, enforced by Aiken.",
         M, H - 300, 520, size=13, color=DIM, leading=21,
     )
