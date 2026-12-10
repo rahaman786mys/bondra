@@ -203,7 +203,9 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
 
             <div className="sheet">
               <div className="sheet-head">
-                <h2 className="sheet-title">Simulated vault coverage</h2>
+                <h2 className="sheet-title">
+                  {liveMode ? "Vault coverage" : "Simulated vault coverage"}
+                </h2>
                 <span className={`chip ${liveMode ? "plain" : coverage === null ? "plain" : coverage >= 1 ? "green" : "verm"}`} style={{ whiteSpace: "normal", textAlign: "right", maxWidth: "62%" }}>
                   {liveMode
                     ? "not read on preprod"
