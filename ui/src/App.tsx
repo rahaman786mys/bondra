@@ -101,7 +101,7 @@ export default function App() {
               <span className="rule-v" />
               <span className="num" style={{ letterSpacing: "0.12em" }}>{today()}</span>
               <span className="rule-v" />
-              <WalletPanel mode={activeMode} setMode={setMode} deployment={deploymentState} live={liveState} demoBalance={d.balance} />
+              <WalletPanel mode={mode} setMode={setMode} deployment={deploymentState} live={liveState} demoBalance={d.balance} />
             </div>
           </div>
 
