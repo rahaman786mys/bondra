@@ -76,6 +76,11 @@ recording.
   (open → repay → pause), real builds; the UI's live mode calls the same builders.
 - **Honest scope.** Spec lists the limits: ADA-only collateral, no partial repay,
   interest uses the close-time Settings rate, pause blocks settlement until unpaused.
+- **Positioned against the market.** Cardano's DeFi assessment scores the ecosystem
+  51.3/100, with no shared vault standard and on-chain credit at 42.5. Bondra's
+  certificate is a standardized **transferable yield-bearing claim** — and the
+  coverage panel shows the real constraint (borrower demand; the largest lending
+  market runs at 1.0% utilization) rather than hiding it.
 
 ## Screens
 

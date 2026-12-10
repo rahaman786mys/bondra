@@ -18,6 +18,19 @@ is enforced by validators, not by promises.
 
 ---
 
+## Why this, why now
+
+Cardano's DeFi ecosystem scores **51.3 / 100** against cross-chain benchmarks (Cardano DeFi
+assessment, December 2026; 25 categories, tier-weighted). Two findings shape Bondra:
+
+- **No shared vault standard** — there is no ERC-4626 analogue, so yield-bearing claims are
+  bespoke per protocol and not portable. Bondra's certificate is a *standardized, transferable
+  yield-bearing claim* (CIP-113), redeemable by whoever holds it.
+- **On-chain credit and RWA score 42.5, yield vaults 36.3** — while the largest lending market
+  runs at **1.0% utilization**, where borrower demand, not supply, is the binding constraint.
+  That is why the desk's coupon-coverage panel is honest about the gap: interest has to be earned
+  from borrowers, and the vault carries a reserve.
+
 ## What it does
 
 ```

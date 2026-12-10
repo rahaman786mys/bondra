@@ -200,6 +200,12 @@ def build():
            "ADA sits idle; fixed-term credit needs a pool, collateral and settlement — not a spreadsheet.")
     d.card(M + 492, y, 230, 110, "Trust by promise",
            "Coupon schedules, deadlines and LTV enforced by an operator cannot be verified by a buyer.")
+    d.c.setFillColor(GOLD)
+    d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 312, "CARDANO DEFI 51.3/100   ·   ON-CHAIN CREDIT 42.5   ·   YIELD VAULTS 36.3   ·   LENDING UTILISATION 1.0%")
+    d.c.setFillColor(FAINT)
+    d.c.setFont(MONO, 7)
+    d.c.drawString(M, 296, "SOURCE: CARDANO DEFI ECOSYSTEM ASSESSMENT, DEC 2026 — 25 CATEGORIES, TIER-WEIGHTED")
     d.para(
         "Bondra answers with one composed object: a CIP-113 certificate whose step lives in the asset "
         "name, a coupon token whose value lives in the asset name, and a loan desk whose terms live in "
