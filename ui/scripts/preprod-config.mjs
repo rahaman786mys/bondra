@@ -5,7 +5,10 @@
  * Inputs (ui/.env, then ../.env, then the process environment):
  *   KOIOS_URL                                 — keyless preprod endpoint
  *                                               (recommended: https://preprod.koios.rest/api/v1)
- *   or BLOCKFROST_PROJECT_ID / DEMETER_API_KEY — a preprod provider key or URL
+ *   or BLOCKFROST_PROJECT_ID                  — a preprod project id; the
+ *                                               server-side /blockfrost proxy
+ *                                               injects it, so it is never
+ *                                               written to the public file
  *   SETTINGS_FILE                             — Settings deployment
  *                                               (default: ../off-chain/settings.json)
  *   BOND_FILE                                 — optional bond deployment
@@ -13,7 +16,7 @@
  *
  * Output (public, served at /deployment.json): the network, the provider, the
  * Settings instance the desk is bound to, and the bond's coupon terms.
- * Never writes a mnemonic.
+ * Never writes a mnemonic or a provider key.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -46,19 +49,21 @@ const key = (
   ""
 ).trim();
 
-// The UI calls Koios through the same-origin proxy that `just frontend` runs
-// (browsers get no CORS from Koios directly).
-const provider = koiosUrl
-  ? { kind: "koios", url: "/koios" }
-  : key
-    ? { kind: "blockfrost", projectId: key }
+// Both providers are reached through same-origin proxies that `just frontend`
+// runs (browsers get no CORS from either). The Blockfrost key is injected into
+// the proxy request server-side by vite.config.ts, so the public deployment
+// file only ever names a path — never the key itself.
+const provider = key
+  ? { kind: "blockfrost", baseUrl: "/blockfrost" }
+  : koiosUrl
+    ? { kind: "koios", url: "/koios" }
     : null;
 
 if (!provider) {
   console.error(
     "No preprod provider. Copy ui/.env.example to ui/.env and set either\n" +
       "KOIOS_URL (keyless, e.g. https://preprod.koios.rest/api/v1) or\n" +
-      "BLOCKFROST_PROJECT_ID (a preprod project id, or a full Blockfrost-compatible URL).",
+      "BLOCKFROST_PROJECT_ID (a preprod project id; it stays server-side).",
   );
   process.exit(1);
 }
@@ -109,5 +114,5 @@ writeFileSync(target, `${JSON.stringify(deployment, null, 2)}\n`);
 console.log(`wrote ${target}`);
 console.log(`  network:  preprod`);
 console.log(`  settings: ${settings.seedUtxo?.txHash ?? "?"}#${settings.seedUtxo?.outputIndex ?? "?"}`);
-console.log(`  provider: ${provider.kind}${provider.kind === "koios" ? " (keyless)" : ""}`);
-console.log("  no secret is written; keys stay in ui/.env (gitignored).");
+console.log(`  provider: ${provider.kind}${provider.kind === "koios" ? " (keyless)" : " (server proxy)"}`);
+console.log("  no secret is written; mnemonic and provider key stay in ui/.env (gitignored).");

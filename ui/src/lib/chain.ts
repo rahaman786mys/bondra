@@ -34,7 +34,7 @@ export type DeploymentFile = {
   /** "preview" | "preprod" | "mainnet" | "devnet" (a local Yaci node). */
   network: string;
   provider:
-    | { kind: "blockfrost"; baseUrl?: string; projectId: string }
+    | { kind: "blockfrost"; baseUrl?: string; projectId?: string }
     | { kind: "koios"; url: string }
     | { kind: "yaci"; url: string; adminUrl?: string };
   settings: SettingsDeployment;
@@ -68,7 +68,14 @@ export function makeProvider(dep: DeploymentFile): BondraProvider {
     // Koios rejects Mesh's axios client; the library wraps it with fetch.
     return createKoiosProvider(dep.provider.url);
   }
-  return new BlockfrostProvider(dep.provider.projectId);
+  // Mesh treats a path or URL as a custom endpoint (no project_id header): the
+  // Vite server proxy adds the Blockfrost key server-side, so the browser
+  // never holds it. A bare projectId is still accepted for legacy deployments.
+  const endpoint = dep.provider.baseUrl ?? dep.provider.projectId;
+  if (!endpoint) {
+    throw new Error("blockfrost deployment needs a baseUrl (e.g. /blockfrost) or a projectId");
+  }
+  return new BlockfrostProvider(endpoint);
 }
 
 export async function makeNetwork(dep: DeploymentFile, provider: BondraProvider): Promise<NetworkInput> {

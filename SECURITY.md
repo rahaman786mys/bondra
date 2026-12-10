@@ -13,7 +13,7 @@ unaudited; do not deploy with real value without an audit.
 |---|---|---|---|
 | 1 | **Liquidation had no rational keeper and returned the full collateral** — someone had to fund the debt from their own pocket while the borrower kept everything. | **Fixed.** Liquidation recovers `principal + interest` from the collateral and returns only `collateral − debt`; the open-time bound guarantees debt ≤ collateral. | `bondra.ak` escrow branch; tests `success_liquidate_recovers_debt`, `fail_liquidate_at_the_deadline`, `fail_liquidate_before_deadline` |
 | 2 | **Decoy escrow output** — the collateral value was read from any output carrying an escrow datum, not the desk escrow whose datum set the LTV. | **Fixed.** `escrows_at` filters by desk address first and returns **(output, datum)**; `expect_single_escrow` requires exactly one. The value checked is the value the datum describes. | `bondra.ak` helpers + `Lend`/`Mint`; test `fail_lend_with_underfunded_escrow_decoy` |
-| 3 | **Note identity was not pinned** — burns were accepted under any policy with the same asset name, so a look-alike token could close a loan. | **Fixed.** `LoanEscrowDatum` stores `note_policy`; `Lend`/`Settle` require the redeemer's policy to equal it, burns are checked under it, and `loan_note.Mint` requires `note_policy == policy_id`. | `bondra.ak` datum + branches; test `fail_mint_when_escrow_names_a_lookalike_policy` |
+| 3 | **Note identity was not pinned** — burns were accepted under any policy with the same asset name, so a look-alike token could close a loan. | **Fixed (fund-safety).** `LoanEscrowDatum` stores `note_policy`; `Lend`/`Settle` require the redeemer's policy to equal it, burns are checked under it, and `loan_note.Mint` requires `note_policy == policy_id`. Residual provenance gap disclosed under *Residual risks*: the desk cannot prove the policy is a genuine `loan_note` instance. | `bondra.ak` datum + branches; test `fail_mint_when_escrow_names_a_lookalike_policy` |
 | 4 | **Interest could be evaded with the validity lower bound** — a payer set an old lower bound and owed zero steps. | **Fixed.** `steps_elapsed` uses the **upper** bound, requires it to be finite, and caps at the term. A transaction whose upper bound precedes the current time is not includable. | `bondra.ak` `steps_elapsed`, `Settle`, `Repay`, `Liquidate`; test `fail_repay_lowballs_the_lower_bound` |
 | 5 | **`opened_at` was unvalidated** — a far-future start would never accrue interest or reach a deadline. | **Fixed.** `opened_at` must lie inside the open transaction's finite validity range (checked by both `Mint` and `Lend`). | `bondra.ak` `opened_at_in_range`; test `fail_open_when_opened_at_outside_validity` |
 | 6 | **Rate-at-close admin risk** — debt used the *current* Settings rate, so a rate change repriced live loans. | **Fixed.** `rate_bps` and `term_steps` are snapshotted into the escrow at open; open requires them to equal live Settings; debt is computed from the snapshot. Settings changes apply only to new loans. | `bondra.ak` datum + `loan_sound`; test `fail_lend_when_rate_snapshot_differs_from_settings` |
@@ -47,6 +47,17 @@ repeats the real transaction flow on a running node.
 - **Settings authority:** a single key controls pause and parameter changes
   (propose → delay → apply). A multisig is roadmap work.
 - **ADA-only desk:** no oracle, no multi-asset collateral, no bad-debt auction.
+- **Note provenance is not proven on-chain.** Each loan's `loan_note` policy is
+  parameterised by a per-loan seed UTxO, so its policy id cannot be derived
+  inside the desk validator; the escrow pins whatever policy the opener chose,
+  and `loan_note.Mint` enforces self-consistency (`note_policy == policy_id`,
+  one-shot seed). A borrower can therefore open a loan whose note was minted
+  under a policy they control instead of `loan_note`. There is **no fund risk**
+  — the note is still burned and re-minted only by its holder, and every LTV,
+  debt-at-maturity and pool-movement bound still applies — but a market that
+  resells notes cannot assume they came from `loan_note`. A production design
+  would pin one series-wide policy (pool datum or derivation check) instead of
+  a per-loan policy.
 - **No external audit:** the tests prove the listed invariants, not the absence
   of all bugs.
 

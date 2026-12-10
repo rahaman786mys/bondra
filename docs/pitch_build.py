@@ -4,8 +4,8 @@ Run from the repo root:  py docs/pitch_build.py
 Requires reportlab (present in this environment). No network, no assets.
 
 The deck is honest about scope: every number it cites is either a demo
-parameter or a verified build/test result. Team/links are placeholders the
-owner fills in before submitting.
+parameter or a verified build/test result. Team/links name the public repo and
+GitHub handle; the submission form carries the legal names.
 """
 
 from pathlib import Path
@@ -288,10 +288,10 @@ def build():
         ["Lend", "note +1 · escrow created · pool -principal · LTV bound"],
         ["Settle", "note -1 · pool +principal+interest · escrow paired"],
         ["Repay", "borrower signs · debt settled · collateral back"],
-        ["Liquidate", "after deadline · keeper settles · collateral back"],
+        ["Liquidate", "after deadline · keeper settles debt from collateral · remainder back"],
     ]
     d.table(M, 222, rows, [110, 630], header=["REDEEMER", "MUST HOLD"], row_h=18)
-    d.para("Interest is linear per coupon step from Settings; there is no oracle anywhere in the desk.",
+    d.para("Interest is linear per coupon step from the open-time Settings snapshot; there is no oracle anywhere in the desk.",
            M, 112, W - 2 * M, size=11, color=DIM, leading=17)
     d.footer("05 · LOAN DESK")
     d.end()
@@ -321,8 +321,8 @@ def build():
     d.title("No admin key inside the desk. Terms are read, visible, delayed.")
     y = H - 210
     d.table(M, y, [
-        ["pause_protocol", "stops new lending and settlement"],
-        ["interest_bps_per_step", "linear per-step interest, read at close"],
+        ["pause_protocol", "stops new minting and lending; exits stay open"],
+        ["interest_bps_per_step", "linear per-step interest, snapshotted at open"],
         ["max_ltv_bps", "principal × 10,000 ≤ collateral × LTV"],
         ["loan_term_steps", "deadline = opened_at + term × interval"],
     ], [230, 500], header=["SETTINGS FIELD", "EFFECT"])
@@ -330,8 +330,8 @@ def build():
            "Propose → delay → apply, via the library's typed Settings. Every desk spend takes the "
            "Settings UTxO as a reference input, so its use is visible on chain.")
     d.card(M + 370, 120, 350, 120, "Disclosed limits",
-           "ADA-only collateral · no partial repay · pause blocks settlement until unpaused · "
-           "interest uses the close-time rate. All in spec/bondra.md.")
+           "ADA-only collateral · no partial repay · no keeper bounty · pause blocks new loans only · "
+           "rate/term locked at open. All in spec/bondra.md.")
     d.footer("07 · SAFETY")
     d.end()
 
@@ -341,7 +341,7 @@ def build():
     d.title("Everything claimed here is buildable and tested.")
     y = H - 210
     rows = [
-        ["Aiken validators", "19 checks · 0 errors · 0 warnings"],
+        ["Aiken validators", "25 checks · 0 errors · 0 warnings"],
         ["Devnet integration", "11/11 · Settings → pool → open → repay → pause"],
         ["Bond CLI flow", "settings → core → bond → deposit → claim → graduate → redeems"],
         ["Off-chain", "tsc clean · 9/9 unit tests · blueprint bundled"],
@@ -416,10 +416,7 @@ def build():
            "governance over Settings.")
     d.c.setFillColor(GOLD)
     d.c.setFont(MONO, 9)
-    d.c.drawString(M, 86, "REPOSITORY · github.com/<owner>/bondra   ·   TEAM · <owner>")
-    d.c.setFillColor(FAINT)
-    d.c.setFont(MONO, 7)
-    d.c.drawString(M, 68, "PLACEHOLDERS: OWNER TO FILL REPO URL AND TEAM BEFORE SUBMISSION")
+    d.c.drawString(M, 86, "REPOSITORY · github.com/rahaman786mys/bondra   ·   TEAM · rahaman786mys")
     d.footer("11 · CLOSE")
     d.end()
 
