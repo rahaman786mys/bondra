@@ -1,0 +1,20 @@
+{
+  "network": "preview",
+  "provider": {
+    "kind": "blockfrost",
+    "projectId": "previewXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+  },
+  "settings": {
+    "seedUtxo": {
+      "txHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "outputIndex": 0
+    },
+    "authKeyHash": "00000000000000000000000000000000000000000000000000000000",
+    "applyDelay": 0
+  },
+  "interval": 10000,
+  "bond": {
+    "principal": 100000000,
+    "coupons": [2500000, 2500000, 2500000, 2500000]
+  }
+}

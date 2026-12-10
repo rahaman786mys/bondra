@@ -33,8 +33,22 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Web UI (Vite + React) ---
+build-ui:
+    @echo '{{BOLD + CYAN}}▶ ui · building · Vite{{NORMAL}}'
+    @just -f ui/Justfile build
+
+dev-ui:
+    @echo '{{BOLD + CYAN}}▶ ui · dev server · Vite{{NORMAL}}'
+    @just -f ui/Justfile dev
+
+# Preprod frontend: `just frontend` (single command, see README)
+frontend:
+    @echo '{{BOLD + CYAN}}▶ ui · preprod frontend · Vite{{NORMAL}}'
+    @just -f ui/Justfile frontend
+
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-ui
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
@@ -47,5 +61,6 @@ clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
+    just -f ui/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

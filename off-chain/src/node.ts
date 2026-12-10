@@ -9,13 +9,19 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-import { GiftCardContract } from "./contract.js";
+import { BondraProvider, LoanDeskContract } from "./contract.js";
+import { BondClient } from "./bond.js";
+import { LoanDesk } from "./loan.js";
+import type { Bond, BondConfig, CoreConfig, CoreDeployment } from "@contracts-library/meshjs";
+import { applyBond, scriptAddressOf, scriptHashOf } from "@contracts-library/meshjs";
+import { applyCoreScripts } from "./cip113/scripts.js";
+import { issuanceMintCompiledCode } from "./cip113/blueprint.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
 // browser bundle would pull in `node:fs` (via dotenv); frontends import the
-// package root ("." → ./contract + ./settings), which already carries the
+// package root ("." → ./contract + ./settings + ./loan + ./bond), which carries the
 // bundled blueprint, and build their own BrowserWallet.
 
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
@@ -40,7 +46,7 @@ export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string };
 
-export type GiftCardEnv = {
+export type BondraEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
@@ -48,7 +54,7 @@ export type GiftCardEnv = {
 };
 
 export type EnvResult =
-  | { ok: true; env: GiftCardEnv }
+  | { ok: true; env: BondraEnv }
   | { ok: false; missing: string[] };
 
 /**
@@ -126,7 +132,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
  * the latest block's time and slot.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: BondraEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
@@ -180,7 +186,7 @@ export function saveDeployment(
  * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
-export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
+export async function createWalletFromEnv(env: BondraEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
@@ -200,33 +206,154 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
 }
 
 /**
- * Wire up the provider, the wallet, the Settings instance in `deployment`, and
- * a GiftCardContract gated by it. Backend convenience; a frontend constructs
- * ProtocolSettings / GiftCardContract directly with its own wallet.
+ * Persisted Bondra deployment (bondra.json): the CIP-113 core genesis
+ * one-shot refs + bond config, so later processes re-derive the same
+ * scripts and refetch the ref UTxOs from chain. Public chain data only —
+ * safe to commit. `notes` records, per loan token name, the note script
+ * parameters captured at open (needed to burn on close).
  */
-export async function createGiftCardContractFromEnv(options: {
-  env: GiftCardEnv;
+export type BondraDeploymentFile = {
+  coreConfig: CoreConfig;
+  bondConfig: BondConfig & { issuerHash: string };
+  vaultNftName: string;
+  notes: Record<string, { noteScript: string; notePolicyId: string; unit: string }>;
+  registeredStakes: string[];
+};
+
+export const BONDRA_DEPLOYMENT_FILE = "bondra.json";
+
+export function loadBondraDeployment(
+  path = BONDRA_DEPLOYMENT_FILE,
+): BondraDeploymentFile | null {
+  if (!existsSync(path)) return null;
+  return JSON.parse(readFileSync(path, "utf-8")) as BondraDeploymentFile;
+}
+
+export function saveBondraDeployment(
+  deployment: BondraDeploymentFile,
+  path = BONDRA_DEPLOYMENT_FILE,
+): void {
+  writeFileSync(path, `${JSON.stringify(deployment, null, 2)}
+`);
+}
+
+/** Default demo bond terms: 1 ADA principal, 10s steps on devnet, one 4% coupon. */
+export const DEFAULT_BOND_CONFIG = (issuerHash: string): BondConfig => ({
+  principal: 1_000_000,
+  interval: 10_000,
+  amounts: [1_040_000],
+  issuer: { kind: "key", hash: issuerHash },
+  vaultNftName: Buffer.from("V0").toString("hex"),
+});
+
+/**
+ * Re-derive the core + bond scripts from persisted genesis refs and refetch
+ * the three reference UTxOs (protocol params, cbor-hex template, registry
+ * origin) from chain. Works on any network the refs were genesis'd on.
+ */
+export async function loadCoreDeployment(
+  provider: ChainProvider,
+  file: BondraDeploymentFile,
+): Promise<CoreDeployment> {
+  const core = applyCoreScripts(file.coreConfig);
+  const { scriptAddressOf } = await import("@contracts-library/meshjs");
+  const refs = {
+    protocolParams: (await provider.fetchAddressUTxOs(scriptAddressOf(core.paramsPolicy, file.coreConfig.networkId))).at(-1),
+    cborHex: (await provider.fetchAddressUTxOs(scriptAddressOf(core.alwaysFailHash, file.coreConfig.networkId))).at(-1),
+    originNode: (await provider.fetchAddressUTxOs(scriptAddressOf(core.registryNodeCs, file.coreConfig.networkId))).at(-1),
+  };
+  if (!refs.protocolParams || !refs.cborHex || !refs.originNode) {
+    throw new Error("CIP-113 core reference UTxOs not found on chain. Was `core-init` run on this network?");
+  }
+  return {
+    config: file.coreConfig,
+    core,
+    refs: {
+      protocolParams: refs.protocolParams!,
+      cborHex: refs.cborHex!,
+      originNode: refs.originNode!,
+    },
+    issuanceMintCode: issuanceMintCompiledCode,
+  };
+}
+
+/**
+ * Wire up provider, wallet, Settings, the loan desk and (when bondra.json
+ * exists) the bond client. Backend convenience; a frontend constructs
+ * ProtocolSettings / LoanDeskContract / LoanDesk / BondClient directly.
+ */
+export async function createBondraServicesFromEnv(options: {
+  env: BondraEnv;
   deployment: SettingsDeployment;
+  bondraFile?: BondraDeploymentFile | null;
 }): Promise<{
-  contract: GiftCardContract;
+  loan: LoanDesk;
   settings: ProtocolSettings;
   wallet: MeshWallet;
   provider: ChainProvider;
+  network: NetworkInput;
+  bondClient: BondClient | null;
+  bond: Bond | null;
+  bondraFile: BondraDeploymentFile | null;
 }> {
   const { env, deployment } = options;
   const { wallet, provider } = await createWalletFromEnv(env);
   const network = await resolveNetwork(env, provider);
 
   const settings = new ProtocolSettings({ provider, wallet, network, deployment });
-  const contract = new GiftCardContract({
-    provider,
+  const bondraFile = options.bondraFile ?? loadBondraDeployment();
+  const interval = bondraFile?.bondConfig.interval ?? 10_000;
+
+  const desk = new LoanDeskContract({
+    provider: provider as BondraProvider,
     network,
     wallet,
     settings: settings.ref,
+    interval,
+  });
+  const loan = new LoanDesk({
+    provider: provider as BondraProvider,
+    network,
+    wallet,
+    desk,
+    interval,
   });
 
-  return { contract, settings, wallet, provider };
+  let bondClient: BondClient | null = null;
+  let bond: Bond | null = null;
+  if (bondraFile) {
+    const coreDeployment = await loadCoreDeployment(provider, bondraFile);
+    bond = applyBond(coreDeployment, bondraFile.bondConfig);
+    bondClient = new BondClient({
+      provider: provider as BondraProvider,
+      network,
+      wallet,
+      deployment: coreDeployment,
+      bond,
+    });
+  }
+
+  return { loan, settings, wallet, provider, network, bondClient, bond, bondraFile };
 }
+
+/** Register every script stake credential a bond needs (idempotent set). */
+export async function ensureBondStakesRegistered(
+  file: BondraDeploymentFile,
+  bond: Bond,
+  register: (hash: string) => Promise<void>,
+): Promise<string[]> {
+  const newly: string[] = [];
+  for (const script of bond.withdrawCredentials) {
+    const hash = scriptHashOf(script);
+    if (!file.registeredStakes.includes(hash)) {
+      await register(hash);
+      file.registeredStakes.push(hash);
+      newly.push(hash);
+    }
+  }
+  return newly;
+}
+
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

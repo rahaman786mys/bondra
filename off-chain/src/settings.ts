@@ -26,27 +26,45 @@ import {
   settingsTypedScript,
 } from "@contracts-library/meshjs";
 
-import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./contract.js";
+import { findSettingsUtxo, type BondraProvider, type SettingsRef } from "./contract.js";
 
 // Version note: @contracts-library/meshjs (package.json) ships the Settings
 // validator that the on-chain code reads through contracts-library-aiken
 // (../on-chain/aiken.toml). Bump the two together.
 //
 // The protocol's Settings instance, driven through @contracts-library/meshjs
-// (beta). It holds one value, `{ pause_protocol: Bool }`, that the gift card's
-// `redeem` validator reads. Changing it takes two transactions: `propose` writes
-// the new value as pending, and `apply` makes it current once `applyDelay` ms
-// have passed since the proposal's validity window closed. The library gives
-// each transaction as Mesh `TxBuilder` parts; this module builds them, the same
-// way ./contract.ts builds the gift-card transactions.
+// (beta). It holds Bondra's `ProtocolSettings` record
+// `{ pause_protocol, interest_bps_per_step, max_ltv_bps, loan_term_steps }`,
+// read by every loan-desk validator on spend. Changing it takes two
+// transactions: `propose` writes the new value as pending, and `apply` makes
+// it current once `applyDelay` ms have passed since the proposal's validity
+// window closed. The library gives each transaction as Mesh `TxBuilder`
+// parts; this module builds them, the same way ./loan.ts builds the desk
+// transactions.
 //
 // Like ./contract.ts, this module has no Node-only dependencies.
 
-/**
- * How long a propose transaction stays valid. It must outlast block production
- * (about 20 s on public networks) plus submission; apply waits for it to end.
- */
+/** How long a propose transaction stays valid. */
 export const PROPOSE_TTL_MS = 180_000;
+
+/** Bondra's protocol-wide settings (mirrors on-chain/lib/protocol_settings.ak). */
+export type ProtocolSettingsValue = {
+  paused: boolean;
+  /** Interest per coupon step, basis points of principal (10000 = 100%). */
+  interestBpsPerStep: number;
+  /** Max loan-to-value at open, basis points of collateral (10000 = 100%). */
+  maxLtvBps: number;
+  /** Loan term in coupon steps; deadline = opened_at + term * interval. */
+  loanTermSteps: number;
+};
+
+/** Default live settings: unpaused, 1% per step, 50% max LTV, 4-step term. */
+export const DEFAULT_PROTOCOL_SETTINGS: ProtocolSettingsValue = {
+  paused: false,
+  interestBpsPerStep: 100,
+  maxLtvBps: 5000,
+  loanTermSteps: 4,
+};
 
 /**
  * The chain's "now": the latest block's time (POSIX ms). Validity ranges built
@@ -61,7 +79,7 @@ export async function chainTime(fetcher: IFetcher): Promise<number> {
 /**
  * Everything needed to re-derive a Settings instance: its one-shot seed UTxO,
  * the key that may propose and apply changes, and the apply delay. Persist it
- * (see `saveDeployment` in ./node.ts); gift cards are bound to it.
+ * (see `saveDeployment` in ./node.ts); the loan desk is bound to it.
  */
 export type SettingsDeployment = {
   seedUtxo: { txHash: string; outputIndex: number };
@@ -72,9 +90,8 @@ export type SettingsDeployment = {
 };
 
 /** The current value and any pending proposal. */
-export type SettingsState = {
-  paused: boolean;
-  pending: { paused: boolean; applyAfter: number } | null;
+export type SettingsState = ProtocolSettingsValue & {
+  pending: (ProtocolSettingsValue & { applyAfter: number }) | null;
 };
 
 /** The contracts-library parameters of a deployment. */
@@ -89,15 +106,12 @@ export function settingsParams(deployment: SettingsDeployment): SettingsParams {
   };
 }
 
-/**
- * The parameterised settings script. The typed variant only accepts values
- * shaped `Constr(0, [_])`, which `ProtocolSettings` is.
- */
+/** The parameterised settings script (typed variant: `Constr(0, [_])` values). */
 export function settingsScriptFor(deployment: SettingsDeployment) {
   return settingsTypedScript(settingsParams(deployment));
 }
 
-/** The settings NFT and address the gift card's `redeem` validator reads. */
+/** The settings NFT and address the loan-desk validators read. */
 export function settingsRefFor(
   deployment: SettingsDeployment,
   networkId: number,
@@ -111,11 +125,21 @@ export function settingsRefFor(
 }
 
 /**
- * `ProtocolSettings { pause_protocol }` as Plutus data: `Constr 0 [Bool]`,
- * where `False` is `Constr 0 []` and `True` is `Constr 1 []`.
+ * `ProtocolSettings` as Plutus data, enveloped for the typed settings
+ * validator: `Constr 0 [Constr 0 [Bool, Int, Int, Int]]`, where `False` is
+ * `Constr 0 []` and `True` is `Constr 1 []`. The outer single-field
+ * constructor is what `settings_typed.validate_datum` requires; the inner
+ * record is Bondra's settings (mirrors `protocol_settings.ak`).
  */
-export function protocolSettingsData(paused: boolean): Data {
-  return mConStr0([paused ? mConStr1([]) : mConStr0([])]);
+export function protocolSettingsData(value: ProtocolSettingsValue): Data {
+  return mConStr0([
+    mConStr0([
+      value.paused ? mConStr1([]) : mConStr0([]),
+      value.interestBpsPerStep,
+      value.maxLtvBps,
+      value.loanTermSteps,
+    ]),
+  ]);
 }
 
 type PlutusJson = {
@@ -133,12 +157,28 @@ function constrIndex(value: PlutusJson | undefined): number | null {
   return typeof index === "number" || typeof index === "bigint" ? Number(index) : null;
 }
 
-function decodePaused(value: PlutusJson | undefined): boolean {
-  const flag = constrIndex(value?.fields?.[0]);
-  if (constrIndex(value) !== 0 || (flag !== 0 && flag !== 1)) {
+function decodeValue(value: PlutusJson | undefined): ProtocolSettingsValue {
+  // Unwrap the typed-settings envelope: Constr 0 [record].
+  const record = value?.fields?.[0];
+  const flag = constrIndex(record?.fields?.[0]);
+  const [bps, ltv, term] = record?.fields?.slice(1) ?? [];
+  if (
+    constrIndex(value) !== 0 ||
+    value?.fields?.length !== 1 ||
+    constrIndex(record) !== 0 ||
+    (flag !== 0 && flag !== 1) ||
+    bps?.int === undefined ||
+    ltv?.int === undefined ||
+    term?.int === undefined
+  ) {
     throw new Error("Settings value is not a ProtocolSettings record");
   }
-  return flag === 1;
+  return {
+    paused: flag === 1,
+    interestBpsPerStep: Number(bps.int),
+    maxLtvBps: Number(ltv.int),
+    loanTermSteps: Number(term.int),
+  };
 }
 
 /** Plutus `Option`: `Constr 0 [x]` is Some(x), `Constr 1 []` is None. */
@@ -153,18 +193,18 @@ export function decodeSettings(datumCbor: string): {
 } {
   const json = deserializeDatum<PlutusJson>(datumCbor);
   const [current, next, nextApply] = json.fields ?? [];
-  const paused = decodePaused(current);
+  const value = decodeValue(current);
   const nextValue = decodeOption(next);
   const nextApplyValue = decodeOption(nextApply);
   const pending =
     nextValue && nextApplyValue?.int !== undefined
-      ? { paused: decodePaused(nextValue), applyAfter: Number(nextApplyValue.int) }
+      ? { ...decodeValue(nextValue), applyAfter: Number(nextApplyValue.int) }
       : null;
   return {
-    state: { paused, pending },
+    state: { ...value, pending },
     datum: {
-      current: protocolSettingsData(paused),
-      next: pending ? protocolSettingsData(pending.paused) : null,
+      current: protocolSettingsData(value),
+      next: pending ? protocolSettingsData(pending) : null,
       nextApply: pending ? pending.applyAfter : null,
     },
   };
@@ -180,28 +220,29 @@ function paymentKeyHash(address: string): string {
 export type SettingsInput = {
   /**
    * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
-   * Give the wallet the same provider object (see `GiftCardProvider`).
+   * Give the wallet the same provider object (see `BondraProvider`).
    */
-  provider: GiftCardProvider;
+  provider: BondraProvider;
   /** The wallet that pays, signs, and holds the key that may change Settings. */
   wallet: TxWallet;
-  /**
-   * "preview", "preprod", "mainnet", or a devnet's `customNetwork(...)` (see
-   * `resolveNetwork` in ./node.ts). Its slot clock turns the propose/apply
-   * validity ranges into slots, and the local evaluator runs the scripts on it.
-   */
+  /** "preview", "preprod", "mainnet", or a devnet's `customNetwork(...)`. */
   network: NetworkInput;
 };
 
 /**
  * Build the transaction that launches a new Settings instance owned by the
- * wallet's key: it spends a wallet UTxO as the one-shot seed, mints the settings
- * NFT and locks it with `{ pause_protocol: paused }`. Returns the built, UNSIGNED
- * transaction (`await built.sign()` then `await built.submit()`) and the
- * deployment to persist once it is submitted.
+ * wallet's key: it spends a wallet UTxO as the one-shot seed, mints the
+ * settings NFT and locks it with the given value (defaults: unpaused, 1%
+ * per step, 50% max LTV, 4-step term). Returns the built, UNSIGNED
+ * transaction and the deployment to persist once it is submitted.
  */
 export async function launchSettings(
-  input: SettingsInput & { applyDelay?: number; paused?: boolean },
+  input: SettingsInput & {
+    applyDelay?: number;
+    value?: ProtocolSettingsValue;
+    /** Back-compat shorthand for `value.paused`. */
+    paused?: boolean;
+  },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
   const builder = new TxBuilder({ network: input.network, provider: input.provider });
   const { utxos, changeAddress } = await builder.readPayer(input.wallet);
@@ -214,12 +255,17 @@ export async function launchSettings(
     authKeyHash,
     applyDelay: input.applyDelay ?? 0,
   };
+  const value: ProtocolSettingsValue = {
+    ...DEFAULT_PROTOCOL_SETTINGS,
+    ...input.value,
+    ...(input.paused !== undefined ? { paused: input.paused } : {}),
+  };
 
   const parts = launchParts({
     script: settingsScriptFor(deployment),
     seedUtxo: toMeshUtxo(seed),
     datum: {
-      current: protocolSettingsData(input.paused ?? false),
+      current: protocolSettingsData(value),
       next: null,
       nextApply: null,
     },
@@ -262,12 +308,12 @@ export class ProtocolSettings {
   }
 
   /**
-   * Build the transaction that proposes `{ pause_protocol: paused }`, valid
-   * from `now` (default: the chain's). Returns the built, UNSIGNED transaction
-   * and the earliest time (POSIX ms) it can be applied.
+   * Build the transaction that proposes a full new settings value, valid
+   * from `now` (default: the chain's). Returns the built, UNSIGNED
+   * transaction and the earliest time (POSIX ms) it can be applied.
    */
-  async proposePaused(
-    paused: boolean,
+  async proposeSettings(
+    value: ProtocolSettingsValue,
     now?: number,
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     const validFrom = now ?? (await chainTime(this.input.provider));
@@ -282,17 +328,26 @@ export class ProtocolSettings {
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,
       datum,
-      newValue: protocolSettingsData(paused),
+      newValue: protocolSettingsData(value),
       proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
     });
     const built = await this.builder.build(parts, { payer: this.input.wallet });
     return { built, applyAfter: proposalTiming(timing).nextApply };
   }
 
+  /** Propose toggling only the pause flag (rates preserved). */
+  async proposePaused(
+    paused: boolean,
+    now?: number,
+  ): Promise<{ built: BuiltTx; applyAfter: number }> {
+    const { paused: _current, pending: _pending, ...rates } = await this.read();
+    return this.proposeSettings({ ...rates, paused }, now);
+  }
+
   /**
-   * Build the transaction that makes the pending proposal current, valid from
-   * `now` (default: the chain's). Fails if there is none, or if that time has
-   * not reached its `applyAfter`. Returns the built, UNSIGNED transaction.
+   * Build the transaction that makes the pending proposal current, valid
+   * from `now` (default: the chain's). Fails if there is none, or if that
+   * time has not reached its `applyAfter`. Returns the built, UNSIGNED tx.
    */
   async apply(now?: number): Promise<BuiltTx> {
     const validFrom = now ?? (await chainTime(this.input.provider));

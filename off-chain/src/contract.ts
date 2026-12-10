@@ -1,8 +1,7 @@
 import {
   applyParamsToScript,
-  builtinByteString,
-  BuiltinByteString,
   BuiltTx,
+  type Data,
   deserializeDatum,
   IFetcher,
   Integer,
@@ -10,14 +9,10 @@ import {
   List,
   mConStr0,
   mConStr1,
-  mint,
+  mConStr2,
+  mConStr3,
   NetworkInput,
-  output,
-  outputReference,
-  referenceInput,
   resolveScriptHash,
-  spend,
-  stringToHex,
   TxBuilder,
   TxWallet,
   UTxO,
@@ -25,16 +20,17 @@ import {
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 
-// Core, framework-agnostic bindings for the GiftCard contract, gated by the
+// Core, framework-agnostic bindings for the Bondra loan desk, gated by the
 // contracts-library Settings protocol (beta). This module has no Node-only
-// dependencies (no `fs`), so it is safe to import in a browser frontend as well
-// as a backend. The on-chain blueprint is bundled in at build time from
-// ../blueprint/plutus.json (see scripts/bundle-blueprint.mjs), so the contract
-// always knows its validators — consumers never supply them.
+// dependencies (no `fs`), so it is safe to import in a browser frontend as
+// well as a backend. The on-chain blueprint is bundled in at build time
+// from ../blueprint/plutus.json (see scripts/bundle-blueprint.mjs), so the
+// contract always knows its validators — consumers never supply them.
 //
-// The `redeem` validator reads the Settings UTxO (a reference input) and
-// refuses to release a gift card while `pause_protocol` is true. Which Settings
-// instance it reads is fixed by its parameters (`SettingsRef`).
+// The loan-desk validators (`bondra.loan_desk.spend`, `bondra.loan_note.mint`)
+// read the Settings UTxO (a reference input) and refuse new lending/settlement
+// while `pause_protocol` is true. Which Settings instance they read is fixed
+// by their parameters (`SettingsRef`).
 
 /** Plutus language version the on-chain validators are compiled to. */
 export const LANGUAGE_VERSION = "V3" as const;
@@ -49,22 +45,22 @@ export type Blueprint = {
   [key: string]: unknown;
 };
 
-/** The two compiled validators the GiftCard flow needs. */
-export type GiftCardValidators = {
-  /** Compiled code of the `gift_card` minting policy. */
-  giftCard: string;
-  /** Compiled code of the `redeem` spending validator. */
-  redeem: string;
+/** The two compiled validators the loan-desk flow needs. */
+export type BondraValidators = {
+  /** Compiled code of the `loan_desk` spend validator (pool + escrows). */
+  loanDesk: string;
+  /** Compiled code of the `loan_note` minting policy. */
+  loanNote: string;
 };
 
-/** A reference to the seed UTxO that parameterises a gift card. */
+/** A reference to the seed UTxO that parameterises a loan note. */
 export type SeedUtxo = {
   txHash: string;
   outputIndex: number;
 };
 
 /**
- * The Settings instance the gift cards are gated by: the settings NFT
+ * The Settings instance the loan desk is gated by: the settings NFT
  * (policy id + hex token name) and the address of the UTxO holding it. See
  * `settingsRefFor` in ./settings.ts.
  */
@@ -74,22 +70,8 @@ export type SettingsRef = {
   address: string;
 };
 
-/**
- * The parameterised scripts and derived identifiers for a single gift card.
- * Useful on a frontend to display the policy id / script address without
- * building a transaction.
- */
-export type GiftCardScripts = {
-  giftCardScript: string;
-  policyId: string;
-  redeemScript: string;
-  redeemAddress: string;
-  /** The full asset unit (policy id + hex token name) of the gift-card token. */
-  unit: string;
-};
-
 // Aiken prefixes validator titles with their module name, e.g.
-// "giftcard.gift_card.mint". We match on the "<validator>.<purpose>" suffix so
+// "bondra.loan_desk.spend". We match on the "<validator>.<purpose>" suffix so
 // the lookup is independent of the module (file) name.
 export function findValidator(blueprint: Blueprint, suffix: string): string {
   const validator = blueprint.validators.find(
@@ -104,11 +86,11 @@ export function findValidator(blueprint: Blueprint, suffix: string): string {
   return validator.compiledCode;
 }
 
-/** Pull the gift_card (mint) and redeem (spend) validators out of a blueprint. */
-export function getGiftCardValidators(blueprint: Blueprint): GiftCardValidators {
+/** Pull the loan_desk (spend) and loan_note (mint) validators out of a blueprint. */
+export function getBondraValidators(blueprint: Blueprint): BondraValidators {
   return {
-    giftCard: findValidator(blueprint, "gift_card.mint"),
-    redeem: findValidator(blueprint, "redeem.spend"),
+    loanDesk: findValidator(blueprint, "loan_desk.spend"),
+    loanNote: findValidator(blueprint, "loan_note.mint"),
   };
 }
 
@@ -121,10 +103,10 @@ export function hasBundledBlueprint(): boolean {
 }
 
 /**
- * The GiftCard validators bundled at build time. Throws if none was bundled —
+ * The Bondra validators bundled at build time. Throws if none was bundled —
  * build the on-chain component and run the off-chain `just build`.
  */
-export function getBundledValidators(): GiftCardValidators {
+export function getBundledValidators(): BondraValidators {
   if (bundledBlueprint === null) {
     throw new Error(
       "No blueprint was bundled into this build. Build the on-chain component " +
@@ -132,7 +114,7 @@ export function getBundledValidators(): GiftCardValidators {
         "off-chain `just build`.",
     );
   }
-  return getGiftCardValidators(bundledBlueprint);
+  return getBondraValidators(bundledBlueprint);
 }
 
 /**
@@ -141,7 +123,7 @@ export function getBundledValidators(): GiftCardValidators {
  * the same provider object: its UTxO reads are cached for 10 s, and a submit
  * clears that cache.
  */
-export type GiftCardProvider = IFetcher & ISubmitter;
+export type BondraProvider = IFetcher & ISubmitter;
 
 /** The UTxO holding the settings NFT, or undefined if it isn't on chain. */
 export async function findSettingsUtxo(
@@ -155,15 +137,123 @@ export async function findSettingsUtxo(
   return utxos.find((u) => u.output.plutusData !== undefined);
 }
 
-/**
- * The lovelace and assets to lock in a gift card, by unit (policy id + hex
- * asset name); amounts are bigint, e.g. `{ lovelace: 5_000_000n }`.
- */
-export type GiftValue = { lovelace?: bigint } & Record<string, bigint>;
+// ---------------------------------------------------------------------------
+// Loan-desk datum / redeemer encodings (mirror on-chain/validators/bondra.ak)
+// ---------------------------------------------------------------------------
 
-export type GiftCardContractInput = {
+/** Inline datum of an escrow UTxO (`LoanEscrowDatum`, DeskDatum ctor 1). */
+export type LoanEscrowDatum = {
+  borrower: string;
+  tokenName: string;
+  principal: bigint;
+  collateral: bigint;
+  openedAt: number;
+};
+
+/** `PoolDatum` — ctor 0, no fields. Marks lending-pool UTxOs at the desk. */
+export function poolDatumData(): Data {
+  return mConStr0([]);
+}
+
+/** `LoanEscrowDatum { borrower, token_name, principal, collateral, opened_at }`. */
+export function loanEscrowDatumData(d: LoanEscrowDatum): Data {
+  return mConStr1([d.borrower, d.tokenName, d.principal, d.collateral, d.openedAt]);
+}
+
+/** Desk redeemers: Repay 0 / Liquidate 1 / Settle 2 / Lend 3. */
+export function deskRedeemer(action: "Repay" | "Liquidate"): Data;
+export function deskRedeemer(
+  action: "Settle" | "Lend",
+  notePolicy: string,
+  noteName: string,
+): Data;
+export function deskRedeemer(
+  action: "Repay" | "Liquidate" | "Settle" | "Lend",
+  notePolicy?: string,
+  noteName?: string,
+): Data {
+  switch (action) {
+    case "Repay":
+      return mConStr0([]);
+    case "Liquidate":
+      return mConStr1([]);
+    case "Settle":
+      return mConStr2([notePolicy!, noteName!]);
+    case "Lend":
+      return mConStr3([notePolicy!, noteName!]);
+  }
+}
+
+/** Note redeemers: Mint 0 / Burn 1. */
+export function noteRedeemer(action: "Mint" | "Burn"): Data {
+  return action === "Mint" ? mConStr0([]) : mConStr1([]);
+}
+
+type PlutusJson = {
+  constructor?: number | bigint;
+  bytes?: string;
+  int?: number | bigint;
+  fields?: PlutusJson[];
+};
+
+/**
+ * A Plutus constructor index, or null for any other value. Every JS object
+ * inherits a `constructor` property, so check its type, not its presence.
+ */
+function constrIndex(value: PlutusJson | undefined): number | null {
+  const index = value?.constructor;
+  return typeof index === "number" || typeof index === "bigint" ? Number(index) : null;
+}
+
+/**
+ * Decode a desk inline datum (CBOR hex) from a UTxO at the desk address.
+ * Returns null for pool UTxOs, the escrow fields for escrows, and throws on
+ * any other shape so callers never silently misread a loan.
+ */
+export function decodeDeskDatum(
+  plutusData: string,
+): LoanEscrowDatum | null {
+  const json = deserializeDatum<PlutusJson>(plutusData);
+  const ctor = constrIndex(json);
+  if (ctor === 0) return null; // PoolDatum
+  if (ctor !== 1) throw new Error("UTxO datum is not a DeskDatum");
+  const [borrower, tokenName, principal, collateral, openedAt] = json.fields ?? [];
+  if (
+    borrower?.bytes === undefined ||
+    tokenName?.bytes === undefined ||
+    principal?.int === undefined ||
+    collateral?.int === undefined ||
+    openedAt?.int === undefined
+  ) {
+    throw new Error("LoanEscrowDatum has an unexpected shape");
+  }
+  return {
+    borrower: borrower.bytes,
+    tokenName: tokenName.bytes,
+    principal: BigInt(principal.int),
+    collateral: BigInt(collateral.int),
+    openedAt: Number(openedAt.int),
+  };
+}
+
+/**
+ * The parameterised scripts and derived identifiers for the loan desk.
+ * Useful on a frontend to display the desk address / a note policy id
+ * without building a transaction.
+ */
+export type LoanDeskScripts = {
+  deskScript: string;
+  deskHash: string;
+  deskAddress: string;
+  noteScript: string;
+  notePolicyId: string;
+  /** The full asset unit (note policy id + hex token name) of the loan note. */
+  unit: string;
+};
+
+export type LoanDeskContractInput = {
   /** Reads chain state (UTxOs, protocol parameters, cost models) and submits. */
-  provider: GiftCardProvider;
+  provider: BondraProvider;
   /**
    * The network transactions are built for: "preview", "preprod", "mainnet",
    * or a devnet's `customNetwork(...)`. Every address is checked against it.
@@ -171,178 +261,110 @@ export type GiftCardContractInput = {
   network: NetworkInput;
   /** The wallet that pays, gets the change, and signs. */
   wallet: TxWallet;
-  /** The Settings instance that can pause redemptions. */
+  /** The Settings instance that can pause the desk. */
   settings: SettingsRef;
+  /** Bond coupon interval in POSIX ms — interest steps and the loan deadline. */
+  interval: number;
 };
 
-export class GiftCardContract {
-  private readonly provider: GiftCardProvider;
-  private readonly wallet: TxWallet;
-  private readonly settings: SettingsRef;
+/**
+ * Pure script derivation for the loan desk. No transaction building: the
+ * open/repay/liquidate builders live in ./loan.ts and take this class's
+ * scripts. Kept in contract.ts so both Node and browser code share one
+ * derivation.
+ */
+export class LoanDeskContract {
   private readonly builder: TxBuilder;
-  private readonly giftCardCompiledCode: string;
-  private readonly redeemCompiledCode: string;
+  private readonly deskCompiledCode: string;
+  private readonly noteCompiledCode: string;
+  readonly settings: SettingsRef;
+  readonly interval: number;
 
-  constructor(input: GiftCardContractInput) {
-    this.provider = input.provider;
-    this.wallet = input.wallet;
-    this.settings = input.settings;
-    // One builder builds every gift-card transaction. It reads protocol
-    // parameters and cost models from the provider, and works out the scripts'
-    // execution units with Mesh's local evaluator.
+  constructor(input: {
+    provider: BondraProvider;
+    network: NetworkInput;
+    settings: SettingsRef;
+    interval: number;
+    wallet?: TxWallet;
+  }) {
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
+    this.settings = input.settings;
+    this.interval = input.interval;
     const validators = getBundledValidators();
-    this.giftCardCompiledCode = validators.giftCard;
-    this.redeemCompiledCode = validators.redeem;
+    this.deskCompiledCode = validators.loanDesk;
+    this.noteCompiledCode = validators.loanNote;
   }
 
-  /** Apply the (token name, seed UTxO) parameters to the one-shot mint policy. */
-  private giftCardCbor(
-    tokenNameHex: string,
-    utxoTxHash: string,
-    utxoTxId: number,
-  ): string {
+  /** Apply (interval, settings_policy, settings_token_name) to the desk spend. */
+  deskCbor(): string {
     return applyParamsToScript(
-      this.giftCardCompiledCode,
-      [builtinByteString(tokenNameHex), outputReference(utxoTxHash, utxoTxId)],
-      "JSON",
+      this.deskCompiledCode,
+      [this.interval, this.settings.policyId, this.settings.tokenName],
+      "Mesh",
     );
   }
 
   /**
-   * Apply the (token name, policy id, settings policy, settings token name)
-   * parameters to the redeem spend script.
+   * Apply (token_name, utxo_ref, desk_hash, settings_policy,
+   * settings_token_name) to the one-shot note mint policy. `noteNameHex` is
+   * the hex token name; `deskHash` is the parameterised desk script hash.
    */
-  private redeemCbor(tokenNameHex: string, policyId: string): string {
-    return applyParamsToScript(this.redeemCompiledCode, [
-      tokenNameHex,
-      policyId,
-      this.settings.policyId,
-      this.settings.tokenName,
-    ]);
+  noteCbor(tokenNameHex: string, seed: SeedUtxo, deskHash: string): string {
+    return applyParamsToScript(
+      this.noteCompiledCode,
+      [
+        // Raw hex strings (not builtinByteString): Mesh's CST encoder treats
+        // {bytes} objects as nested records and fails; plain hex strings
+        // encode as bytestrings. The OutputReference record is built
+        // directly for the same reason (constructor 0, [txHash, index]).
+        tokenNameHex,
+        mConStr0([seed.txHash, BigInt(seed.outputIndex)]),
+        deskHash,
+        this.settings.policyId,
+        this.settings.tokenName,
+      ] as never,
+      "Mesh",
+    );
   }
 
-  /**
-   * Derive the parameterised scripts, policy id, and redeem address for a gift
-   * card seeded by `seedUtxo`. Pure: no wallet or network access, so it is safe
-   * to call from a frontend to preview an address.
-   */
-  getScripts(tokenName: string, seedUtxo: SeedUtxo): GiftCardScripts {
-    const tokenNameHex = stringToHex(tokenName);
-    const giftCardScript = this.giftCardCbor(
-      tokenNameHex,
-      seedUtxo.txHash,
-      seedUtxo.outputIndex,
-    );
-    const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
-    const redeemScript = this.redeemCbor(tokenNameHex, policyId);
+  /** The desk script, its hash and address — independent of any loan. */
+  getDeskScripts(): { deskScript: string; deskHash: string; deskAddress: string } {
+    const deskScript = this.deskCbor();
+    const deskHash = resolveScriptHash(deskScript, LANGUAGE_VERSION);
     return {
-      giftCardScript,
-      policyId,
-      redeemScript,
-      redeemAddress: this.builder.scriptAddress({
-        code: redeemScript,
+      deskScript,
+      deskHash,
+      deskAddress: this.builder.scriptAddress({
+        code: deskScript,
         version: LANGUAGE_VERSION,
       }),
-      unit: policyId + tokenNameHex,
     };
   }
 
   /**
-   * Build a transaction that mints a unique gift-card token and locks
-   * `giftValue` at the redeem script address. Creating works while the
-   * protocol is paused; only redeeming is gated. Returns the built, UNSIGNED
-   * transaction: `await built.sign()` then `await built.submit()` (the wallet
-   * signs), or hand `built.tx` to your own signer.
+   * Derive the parameterised note policy for a loan seeded by `seedUtxo`.
+   * Pure: no wallet or network access, so it is safe to call from a frontend
+   * to preview a policy id.
    */
-  createGiftCard = async (
-    tokenName: string,
-    giftValue: GiftValue,
-  ): Promise<BuiltTx> => {
-    // The one-shot policy is parameterised by a UTxO the transaction spends,
-    // so the token can never be minted again: take one of the wallet's.
-    const { utxos } = await this.builder.readPayer(this.wallet);
-    const seed = utxos[0];
-    if (seed === undefined) throw new Error("No UTxOs found in wallet");
-    const tokenNameHex = stringToHex(tokenName);
-    const { giftCardScript, redeemAddress, unit } = this.getScripts(tokenName, seed);
+  getNoteScripts(tokenNameHex: string, seed: SeedUtxo): LoanDeskScripts {
+    const { deskScript, deskHash, deskAddress } = this.getDeskScripts();
+    const noteScript = this.noteCbor(tokenNameHex, seed, deskHash);
+    const notePolicyId = resolveScriptHash(noteScript, LANGUAGE_VERSION);
+    return {
+      deskScript,
+      deskHash,
+      deskAddress,
+      noteScript,
+      notePolicyId,
+      unit: notePolicyId + tokenNameHex,
+    };
+  }
 
-    return this.builder.build(
-      [
-        spend.pubKey({ utxo: seed, label: "seed" }),
-        mint.plutus({
-          script: { code: giftCardScript, version: LANGUAGE_VERSION },
-          redeemer: { data: mConStr0([]) },
-          assets: { [tokenNameHex]: 1n },
-        }),
-        output({
-          address: redeemAddress,
-          value: { ...giftValue, [unit]: 1n },
-          // The redeem side re-derives the scripts from this datum.
-          datum: {
-            type: "inline",
-            data: [seed.txHash, seed.outputIndex, tokenNameHex],
-          },
-          label: "giftCard",
-        }),
-      ],
-      { payer: this.wallet },
-    );
-  };
-
-  /**
-   * Build a transaction that burns a gift-card token and releases the locked
-   * assets to the wallet. The Settings UTxO is attached as a reference input;
-   * the build fails script evaluation while the protocol is paused.
-   * `giftCardUtxo` is the UTxO sitting at the redeem script address (see
-   * `getGiftCardUtxo`). Returns the built, UNSIGNED transaction, as
-   * `createGiftCard` does.
-   */
-  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<BuiltTx> => {
-    const settingsUtxo = await findSettingsUtxo(this.provider, this.settings);
-    if (settingsUtxo === undefined) {
-      throw new Error(
-        `Settings UTxO not found at ${this.settings.address}. ` +
-          "Launch the Settings instance first (`just settings-init`).",
-      );
-    }
-
-    const inlineDatum = deserializeDatum<List>(
-      giftCardUtxo.output.plutusData!,
-    ).list;
-    const paramTxHash = (inlineDatum[0] as BuiltinByteString).bytes;
-    const paramTxId = Number((inlineDatum[1] as Integer).int);
-    const tokenNameHex = (inlineDatum[2] as BuiltinByteString).bytes;
-
-    const giftCardScript = this.giftCardCbor(tokenNameHex, paramTxHash, paramTxId);
-    const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
-    const redeemScript = this.redeemCbor(tokenNameHex, policyId);
-
-    return this.builder.build(
-      [
-        spend.plutus({
-          utxo: giftCardUtxo,
-          script: { code: redeemScript, version: LANGUAGE_VERSION },
-          redeemer: { data: "" },
-          label: "giftCard",
-        }),
-        mint.plutus({
-          script: { code: giftCardScript, version: LANGUAGE_VERSION },
-          redeemer: { data: mConStr1([]) },
-          assets: { [tokenNameHex]: -1n },
-        }),
-        referenceInput({ utxo: settingsUtxo, label: "settings" }),
-      ],
-      { payer: this.wallet },
-    );
-  };
-
-  /**
-   * Find the gift-card UTxO produced by a `createGiftCard` transaction: the
-   * output carrying an inline datum (the one locked at the redeem address).
-   */
-  getGiftCardUtxo = async (txHash: string): Promise<UTxO | undefined> => {
-    const utxos = await this.provider.fetchUTxOs(txHash);
-    return utxos.find((u) => u.output.plutusData !== undefined);
-  };
+  /** The desk TxBuilder, for ./loan.ts to build parts with. */
+  get txBuilder(): TxBuilder {
+    return this.builder;
+  }
 }
+
+/** Placeholder kept out of the public surface: see LoanDeskContract. */
+export type { BuiltTx };

@@ -1,0 +1,25 @@
+# Bondra web UI (Vite + React + MeshJS)
+
+# The UI imports bondra-off-chain from its build output, so build it first.
+_install:
+    @[ -d node_modules ] || npm install --no-audit --no-fund
+
+build: _install
+    @npm run --silent build
+
+dev: _install
+    @npm run dev
+
+preview: _install
+    @npm run preview
+
+# Serve the frontend against preprod with one command. Writes
+# public/deployment.json from ui/.env (provider key) + the off-chain Settings
+# deployment, builds, then previews on 0.0.0.0:4173.
+frontend: _install
+    @node scripts/preprod-config.mjs
+    @npm run --silent build
+    @npm run preview -- --host 0.0.0.0 --port 4173
+
+clean:
+    @rm -rf dist/ node_modules/

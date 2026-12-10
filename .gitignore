@@ -20,6 +20,18 @@ off-chain/.env
 *.swp
 *.swo
 
+# Local devnet + run logs
+/logs/
+/devnet/logs/
+/devnet/.yaci-devnet.log
+/devnet/yaci-cli.history
+/yaci-cli.history
+
+# UI live-mode deployment (may embed a Blockfrost project id — never commit)
+/ui/public/deployment.json
+/ui/.env
+/ui/.env.local
+
 # OS
 .DS_Store
 Thumbs.db
