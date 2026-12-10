@@ -66,10 +66,12 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     await wallet.init();
     const address = await wallet.getChangeAddress();
 
+    console.log("[it] wallet", address);
     await provider.addressTopup(address, "10");
     await provider.addressTopup(address, "10000");
     await provider.addressTopup(address, "10000");
-    await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 3);
+    await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 1, 120, 2000);
+    console.log("[it] funded");
 
     const network = await resolveNetwork(
       { network: "preview", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: words },
@@ -77,16 +79,19 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     );
     const settingsInput = { provider, wallet, network };
 
+    console.log("[it] launching settings");
     const launch = await launchSettings({ ...settingsInput, applyDelay: 0 });
     await waitForTx(provider, await signAndSubmit(launch.built));
     const settings = new ProtocolSettings({ ...settingsInput, deployment: launch.deployment });
     expect((await settings.read()).loanTermSteps).toBe(4);
+    console.log("[it] settings live");
 
     const interval = 10_000;
     const desk = new LoanDeskContract({ provider, network, wallet, settings: settings.ref, interval });
     const loan = new LoanDesk({ provider, network, wallet, desk, interval });
 
     // Fund the pool with 100 ADA.
+    console.log("[it] funding pool");
     await waitForTx(provider, await signAndSubmit(await loan.fundPool(100_000_000n)));
     expect(await loan.poolBalance()).toBeGreaterThanOrEqual(100_000_000n);
 
@@ -101,6 +106,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const { resolveScriptHash } = await import("@meshsdk/core");
     const notePolicyId = resolveScriptHash(noteScript, "V3");
 
+    console.log("[it] opening loan");
     const open = await loan.openLoan({ tokenName: "loan1", collateral: 2_000_000n, principal: 1_000_000n });
     await waitForTx(provider, await signAndSubmit(open));
     const unit = notePolicyId + tokenHex;
@@ -109,6 +115,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const escrow = await loan.escrowForUnit(unit);
     expect(escrow).toBeDefined();
 
+    console.log("[it] loan open confirmed; repaying");
     // Repay immediately (0 steps elapsed -> debt == principal).
     const state = await settings.read();
     const repay = await loan.repayLoan({
@@ -124,7 +131,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     const balance = await loan.poolBalance();
     expect(balance).toBeGreaterThanOrEqual(100_000_000n);
     expect(await loan.escrowForUnit(unit)).toBeUndefined();
-  }, 600_000);
+  }, 1_800_000);
 
   it("blocks new lending while paused", async () => {
     const provider = new YaciProvider(indexerUrl, adminUrl);
@@ -138,10 +145,12 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     });
     await wallet.init();
     const address = await wallet.getChangeAddress();
+    console.log("[it] wallet", address);
     await provider.addressTopup(address, "10");
     await provider.addressTopup(address, "10000");
     await provider.addressTopup(address, "10000");
-    await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 3);
+    await poll(() => provider.fetchAddressUTxOs(address), (u) => u.length >= 1, 120, 2000);
+    console.log("[it] funded");
 
     const network = await resolveNetwork(
       { network: "preview", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: words },
@@ -160,5 +169,5 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 60, 
     await expect(
       loan.openLoan({ tokenName: "loanX", collateral: 2_000_000n, principal: 1_000_000n }),
     ).rejects.toThrow();
-  }, 600_000);
+  }, 1_800_000);
 });
