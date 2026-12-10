@@ -332,6 +332,15 @@ unmodified cardano-init scaffold. All Bondra work is in later commits.
 datum and identity rules, the Settings envelope/interest/LTV math, MeshJS loan
 builders, CLI, devnet proof scripts, and the web app.
 
+**Tooling disclosure.** Beyond the table above, Bondra ships small pieces of
+general-purpose tooling written for this project and disclosed as such:
+`off-chain/src/koios.ts` (a `fetch` transport + `/tip` mapping for Mesh's Koios
+provider — Mesh's axios client is rejected by the public endpoint),
+`ui/scripts/preprod-config.mjs` (writes the browser deployment from `.env`),
+`scripts/preprod-deploy.sh`, and the GitHub Actions workflows. These are
+plumbing, not protocol logic; all application-specific contracts and business
+logic are new work built during the hackathon.
+
 ## Security & status
 
 This is a hackathon prototype. The contracts-library is **beta and unaudited**;
