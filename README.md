@@ -24,7 +24,7 @@ validators, not by promises.
 > bond instrument itself is composed from the contracts-library (vault, issuance,
 > PLB custody, Settings governance — reused, not forked).
 
-**Team:** team member names and contacts are listed in the final submission form.
+**Team:** rahaman786mys (@rahaman786mys) — protocol, validators, off-chain builders, UI. Additional members and contacts are listed in the final submission form.
 
 ---
 

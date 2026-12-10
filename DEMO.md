@@ -132,7 +132,8 @@ proposals (today propose/apply is the library's delay lifecycle).
 
 ## Live mode & wallet connect
 
-`just frontend` → open http://localhost:4173 → **Live** → **connect wallet**. Any
+`just frontend` → open http://localhost:4173 → **Live**. Without a wallet, use
+**preprod board** to read the live Settings, pool and loans; to transact, **connect wallet**. Any
 CIP-30 extension works (Eternl, Lace, Nami). The local preview proxies Koios
 same-origin; the hosted GitHub Pages build is the simulated demo only.
 
