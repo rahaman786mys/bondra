@@ -39,6 +39,28 @@ export default defineConfig({
     }),
   ],
   base: process.env.GITHUB_PAGES ? "/bondra/" : "/",
-  server: { port: 5173 },
+  // Browsers cannot call Koios directly (no CORS headers). `just frontend` and
+  // `just dev` proxy /koios to the public preprod endpoint server-side, and the
+  // generated deployment.json points the UI at /koios.
+  server: {
+    port: 5173,
+    proxy: {
+      "/koios": {
+        target: "https://preprod.koios.rest/api/v1",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/koios/, ""),
+      },
+    },
+  },
+  preview: {
+    port: 4173,
+    proxy: {
+      "/koios": {
+        target: "https://preprod.koios.rest/api/v1",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/koios/, ""),
+      },
+    },
+  },
   build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 4096 },
 });

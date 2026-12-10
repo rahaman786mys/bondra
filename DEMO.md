@@ -114,6 +114,12 @@ it as a reference input, so its use is visible on chain.
 module, partial repay, a coupon marketplace, and a governance module for the Settings
 proposals (today propose/apply is the library's delay lifecycle).
 
+## Live mode & wallet connect
+
+`just frontend` → open http://localhost:4173 → **Live** → **connect wallet**. Any
+CIP-30 extension works (Eternl, Lace, Nami). The local preview proxies Koios
+same-origin; the hosted GitHub Pages build is the simulated demo only.
+
 ## Live deployment (optional for the demo)
 
 `npx tsx src/cli.ts ui-config` writes `ui/public/deployment.json` from `.env`,

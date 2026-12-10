@@ -4,8 +4,10 @@
 [![demo](https://img.shields.io/badge/demo-GitHub%20Pages-d8b46a)](https://rahaman786mys.github.io/bondra/)
 
 **Hosted demo:** https://rahaman786mys.github.io/bondra/ — the web app with a
-simulated ledger (no keys, no funds). The live preprod desk runs locally with
-`just frontend` (browser wallets sign; the CI job above runs the full devnet suite).
+simulated ledger (no keys, no funds). **Live mode** (CIP-30 wallet: Eternl, Lace,
+Nami) runs locally with `just frontend`: that preview serves `deployment.json` and
+proxies Koios same-origin (browsers get no CORS from Koios directly). The CI job
+above runs the full devnet suite.
 
 **Fixed-term, transferable bonds on Cardano — with a lending desk that funds the coupons.**
 
@@ -240,9 +242,12 @@ just frontend                                  # http://localhost:4173 → Live 
 ```
 
 `just frontend` reads the provider key from `ui/.env`, the Settings deployment
-from `off-chain/settings.json`, and serves the built app. The provider key stays
-in `ui/.env` (gitignored); the generated `ui/public/deployment.json` names only
-public chain data.
+from `off-chain/settings.json`, and serves the built app with a same-origin
+`/koios` proxy so a browser wallet can read preprod. In the app, switch to
+**Live** and connect a CIP-30 wallet (Eternl, Lace or Nami) — that wallet signs
+every transaction. The provider key stays in `ui/.env` (gitignored); the
+generated `ui/public/deployment.json` names only public chain data. The hosted
+Pages copy is a static simulation and intentionally has no deployment.
 
 ### Deployed scripts (preprod)
 

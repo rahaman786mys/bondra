@@ -46,8 +46,10 @@ const key = (
   ""
 ).trim();
 
+// The UI calls Koios through the same-origin proxy that `just frontend` runs
+// (browsers get no CORS from Koios directly).
 const provider = koiosUrl
-  ? { kind: "koios", url: koiosUrl }
+  ? { kind: "koios", url: "/koios" }
   : key
     ? { kind: "blockfrost", projectId: key }
     : null;

@@ -216,7 +216,9 @@ function WalletPanel({
             <div className="docket" style={{ position: "absolute", right: 0, top: 34, minWidth: 210, zIndex: 40 }}>
               {deployment.deployment === null ? (
                 <div className="docket-row" style={{ whiteSpace: "normal" }}>
-                  No <span className="mono">deployment.json</span> served — live mode is disabled.
+                  This hosted copy is the simulated demo. Live mode runs locally:{" "}
+                  <span className="mono">just frontend</span>, then Live → connect a CIP-30 wallet
+                  (Eternl, Lace, Nami).
                 </div>
               ) : wallets.length === 0 ? (
                 <div className="docket-row" style={{ whiteSpace: "normal" }}>
