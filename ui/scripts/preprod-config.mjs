@@ -61,7 +61,11 @@ if (!provider) {
   process.exit(1);
 }
 
-const settingsPath = resolve(repoRoot, process.env.SETTINGS_FILE ?? "off-chain/settings.json");
+// Paths in ui/.env are relative to ui/ (the file that sets them); defaults are
+// relative to the repo root.
+const settingsPath = process.env.SETTINGS_FILE
+  ? resolve(uiRoot, process.env.SETTINGS_FILE)
+  : resolve(repoRoot, "off-chain/settings.json");
 if (!existsSync(settingsPath)) {
   console.error(
     `No Settings deployment at ${settingsPath}.\n` +
@@ -73,7 +77,9 @@ if (!existsSync(settingsPath)) {
 }
 const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
 
-const bondPath = resolve(repoRoot, process.env.BOND_FILE ?? "off-chain/bondra.json");
+const bondPath = process.env.BOND_FILE
+  ? resolve(uiRoot, process.env.BOND_FILE)
+  : resolve(repoRoot, "off-chain/bondra.json");
 let interval = 10_000;
 let bond;
 if (existsSync(bondPath)) {
