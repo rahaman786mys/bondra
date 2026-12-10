@@ -45,6 +45,28 @@ export default function Overview({
             you can <em>hold</em>, and <span className="ink-blue">sell</span>.
           </motion.h1>
           <Flouroosh width={220} />
+
+          {/* the offer, before the ornament: terms + one action */}
+          <motion.div
+            className="offer"
+            initial={reduce ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15, duration: 0.5 }}
+          >
+            <div className="offer-copy">
+              <div className="mini-label">One certificate</div>
+              <div className="offer-terms">
+                {(UNIT_PRINCIPAL / 1e6).toFixed(0)} ADA principal · four {(COUPON_PER_STEP / 1e6).toFixed(2)} ADA coupons
+              </div>
+              <div className="faint tiny">
+                Coupons prefunded by the sponsor · the certificate is transferable at any step
+              </div>
+            </div>
+            <button className="btn primary offer-cta" onClick={() => go("deposit")}>
+              Issue a demo bond
+            </button>
+          </motion.div>
+
           <motion.p
             className="lede"
             initial={reduce ? false : { opacity: 0 }}
@@ -70,18 +92,11 @@ export default function Overview({
               </div>
             ))}
           </div>
-          <div className="row wrap" style={{ marginTop: 22 }}>
-            <motion.button
-              className="btn primary"
-              onClick={() => go("deposit")}
-              whileHover={reduce ? undefined : { y: -2 }}
-              whileTap={reduce ? undefined : { y: 1 }}
-            >
-              Issue a bond — 100 ADA
-            </motion.button>
+          <div className="row wrap" style={{ marginTop: 18 }}>
             <button className="btn ghost" onClick={() => go("loans")}>
               Open the loan docket
             </button>
+            <span className="faint tiny">A separate product: ADA against overcollateralised escrows.</span>
           </div>
         </div>
 

@@ -32,21 +32,41 @@ recording.
 
 ## The 60-second path (open with this)
 
-1. **Overview** — "This is a bond desk, not a dashboard. TVL is vault + pool. Coupon
-   yield is 10% per term, four steps of 2.50 ADA on a 100 ADA unit — and those
-   numbers are baked into the asset, not an oracle."
-2. **Mint bond** — set 1 unit, press **Mint**. Point at the certificate graphic:
-   "CIP-113 asset at your stake credential. The step lives in the asset name."
-3. **My bonds** — wait ~15 s, press **Claim**. "Coupon c2.50 minted. It's a bearer
+1. **Overview** — point at the offer strip: **“100 ADA principal · four 2.50 ADA coupons”**
+   next to **Issue a demo bond**. "This is a bond desk, not a dashboard. The treasury
+   has already funded those coupons; the certificate carries them."
+2. **Mint bond** — press **Issue a demo bond**, keep 1 unit, press **Mint 1 certificate ·
+   100 ADA**. On success press **View certificate** (not Close). "CIP-113 asset at your
+   stake credential. The step lives in the asset name."
+3. **My certificates** — the new certificate is first, with **next in 15 s**. When
+   **Claim** appears, press it and close the modal. "Coupon c2.50 minted. It's a bearer
    token whose *name is the amount*."
-4. **Redeem coupons** — tear the coupon stub off the certificate and drop it in the
-   vault (or press Redeem). Wallet +2.50 ADA. "Burn-to-pay: the vault pays exactly
-   what the name says. No keeper, no oracle."
-5. **Transfer certificate** — press *Transfer by hand* and drag the slip onto the Buyer's docket (or sign). Switch to **Buyer**.
-   "The remaining coupons and the principal claim moved with the certificate — that's
-   what makes it a bond you can sell."
-6. **Graduate → Redeem principal** — "At maturity the certificate retires into a
-   principal coupon; burn it for the 100 ADA."
+4. **Redeem 2.50 ADA** — press the green **Redeem 2.50 ADA** on the held coupon row (or the
+   global button), then close. Wallet +2.50 ADA. "Burn-to-pay: the vault pays exactly what
+   the name says. No keeper, no oracle." The tear-and-drag tray stays as an optional flourish.
+5. **Transfer to demo buyer** — press **Transfer to demo buyer**, then **Sign the transfer**
+   in the docket. On success press **View as Buyer** (or use the banner). "The remaining
+   coupons and the principal claim moved with the certificate — that's what makes it a
+   bond you can sell." The Buyer view shows coupons 2–4 locked and the principal claim.
+6. **Graduate → Redeem principal** (optional, at maturity) — "At maturity the certificate
+   retires into a principal coupon; burn it for the 100 ADA."
+
+## The 60-second opening (spoken, with the demo)
+
+- **0–12 s · Mint:** “What if the right to the next ADA payment could change hands?
+  Bondra lets Cardano treasuries issue transferable certificates with coupons funded upfront.”
+- **12–28 s · Show the certificate:** “In this simulation, I lock 100 ADA and get a
+  certificate with four 2.50 ADA coupons. The treasury has already funded those payments.”
+- **28–44 s · Redeem, transfer, switch to Buyer:** “I redeem the first coupon. Now I hand
+  the certificate to the buyer. The remaining coupons and the right to principal at
+  maturity go with it.”
+- **44–60 s · Show proof and close:** “Separately, our loan desk opened and repaid a 50 ADA
+  loan on Cardano preprod. We propose charging the sponsor an issuance fee plus servicing.
+  Our next milestone is one paid, capped treasury pilot.”
+
+Fallback screenshots if the live demo stalls:
+`docs/qa/fallback-buyer-holding.png` (Buyer holding the certificate) and
+`docs/qa/fallback-preprod-receipts.png` (the preprod repayment receipt).
 
 ## The extended path (90 more seconds)
 
@@ -66,15 +86,16 @@ recording.
 ## What to emphasise to judges
 
 - **Reuse, not a fork.** The bond is the contracts-library's event-triggered asset
-  (vault, issuance, PLB custody, registry, Settings). Bondra adds a 450-line Aiken
+  (vault, issuance, PLB custody, registry, Settings). Bondra adds a new Aiken
   loan desk and the whole product surface around it.
 - **Self-referential hash trap avoided in public.** Pool and escrow live in one
   datum-dispatched script because two scripts cannot each hold the other's hash as a
   parameter. This is a real Cardano design constraint, documented in the spec.
 - **Fail-closed economics.** One-shot notes (seed UTxO), exact −1 burn on close,
   exact debt settlement, LTV checked on both the mint and the pool side.
-- **Proven, not promised.** 25 Aiken checks (including exploit regressions), 11/11 Yaci devnet integration
-  (open → repay → pause), real builds; the UI's live mode calls the same builders.
+- **Proven, not promised.** 25 Aiken checks (including exploit regressions) and an
+  11-test devnet CI run — 9 off-chain unit tests plus 2 Yaci end-to-end tests
+  (open → repay, paused lending rejected); the UI's live mode calls the same builders.
 - **Hardened after review.** Note identity pinned in the escrow datum; one escrow per tx
   with datum+value from the same output; interest from the upper validity bound; rate/term
   snapshotted at open; pause gates new risk only; liquidation recovers debt from collateral.
@@ -137,6 +158,12 @@ proposals (today propose/apply is the library's delay lifecycle).
 CIP-30 extension works (Eternl, Lace, Nami). The local preview proxies Koios
 (and Blockfrost, when a key is set) same-origin; the hosted GitHub Pages build
 is the simulated demo only.
+
+The masthead labels the hosted build **Simulation**; **View preprod receipts**
+opens the two real loan-desk transactions on any build, with the certificate
+walkthrough explicitly marked as simulated. The local preprod board is labelled
+**Preprod · read-only** and shows chain balances only, never mixing them with the
+simulated totals.
 
 ## Live deployment (optional for the demo)
 

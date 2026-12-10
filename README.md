@@ -99,7 +99,7 @@ after deadline           ──► anyone may liquidate: debt settled from colla
 | Validators deployed to preprod, addresses/policy IDs in README | See “Deployed scripts (preprod)” above |
 | README lists the team and gives an overview | Top of this file (overview); team names are in the submission form |
 | Frontend against preprod via one documented command, `.env.example`, external provider key | `just frontend` · `ui/.env.example` (Koios keyless, or a Blockfrost key) |
-| Pitch showing possible profitability | `docs/pitch.pdf` (slide 09 · economics) |
+| Pitch showing possible profitability | `docs/pitch.pdf` (six slides · business model on 05) |
 
 ## Repository
 

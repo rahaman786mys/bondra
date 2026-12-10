@@ -248,10 +248,23 @@ export default function Deposit({
           title={tx.simulated ? "Certificate minted (simulated)" : "Minting certificate"}
           state={tx.stage}
           error={tx.error}
-          onClose={() => {
-            setTx(null);
-            if (tx.stage === "success") go("bonds");
-          }}
+          note={
+            tx.stage === "success"
+              ? "Next coupon falls due in 15 s. It appears as Claim on the certificate — no tab hunting."
+              : undefined
+          }
+          onClose={() => setTx(null)}
+          primary={
+            tx.stage === "success"
+              ? {
+                  label: "View certificate",
+                  onClick: () => {
+                    setTx(null);
+                    go("bonds");
+                  },
+                }
+              : undefined
+          }
           explorerBase={live?.deployment.network === "mainnet" ? "https://cardanoscan.io/transaction/" : "https://preview.cardanoscan.io/transaction/"}
         />
       ) : null}

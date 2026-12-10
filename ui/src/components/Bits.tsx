@@ -6,6 +6,7 @@ export function TxModal({
   state,
   hash,
   error,
+  note,
   onClose,
   explorerBase,
   primary,
@@ -14,6 +15,7 @@ export function TxModal({
   state: "building" | "success" | "error";
   hash?: string;
   error?: string;
+  note?: string;
   onClose: () => void;
   explorerBase?: string;
   primary?: { label: string; onClick: () => void };
@@ -69,6 +71,7 @@ export function TxModal({
           ) : null}
 
           {error ? <div className="note warn">{error}</div> : null}
+          {state === "success" && note ? <div className="note">{note}</div> : null}
 
           {done ? (
             <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end", gap: 8 }}>

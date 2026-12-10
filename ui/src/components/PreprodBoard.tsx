@@ -64,9 +64,9 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
         animate={{ opacity: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3>Preprod, read-only</h3>
+        <h3>Preprod · read-only</h3>
         <div className="dim small" style={{ marginBottom: 14 }}>
-          Read from the chain with no wallet. Every hash links to the preprod explorer.
+          Chain data only — not the simulation. Every hash links to the preprod explorer.
         </div>
 
         {error ? <div className="note warn">{error}</div> : null}

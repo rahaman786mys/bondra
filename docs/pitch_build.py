@@ -1,11 +1,12 @@
-"""Build docs/pitch.pdf — Bondra's 10-slide pitch deck.
+"""Build docs/pitch.pdf — Bondra's six-slide pitch plus two appendix pages.
 
 Run from the repo root:  py docs/pitch_build.py
-Requires reportlab (present in this environment). No network, no assets.
+Requires reportlab (present in this environment). No network, no assets beyond
+the certificate crop captured from the running app (docs/qa/certificate.png).
 
-The deck is honest about scope: every number it cites is either a demo
-parameter or a verified build/test result. Team/links name the public repo and
-GitHub handle; the submission form carries the legal names.
+Every number is a demo parameter or a verified build/test result. The deck is
+honest about what ran on preprod (the loan desk) and what is simulated (the
+certificate walkthrough).
 """
 
 from pathlib import Path
@@ -35,12 +36,19 @@ MONO = "Courier"
 MONO_B = "Courier-Bold"
 
 OUT = Path(__file__).with_name("pitch.pdf")
+CERT = Path(__file__).with_name("qa") / "certificate.png"
+
+REPO = "https://github.com/rahaman786mys/bondra"
+DEMO = "https://rahaman786mys.github.io/bondra/"
+OPEN_TX = "https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624"
+REPAY_TX = "https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee"
+CI = "https://github.com/rahaman786mys/bondra/actions/workflows/ci.yml"
 
 
 class Deck:
     def __init__(self, path: Path):
         self.c = canvas.Canvas(str(path), pagesize=(W, H))
-        self.c.setTitle("Bondra — fixed-term bonds on Cardano")
+        self.c.setTitle("Bondra — transferable fixed-term ADA certificates")
         self.c.setAuthor("Bondra")
         self.n = 0
 
@@ -49,7 +57,6 @@ class Deck:
         c = self.c
         c.setFillColor(INK)
         c.rect(0, 0, W, H, stroke=0, fill=1)
-        # soft corner glows
         c.setFillColor(HexColor("#16130b") if accent == "gold" else HexColor("#0b1613"))
         c.circle(W - 80, H - 60, 260, stroke=0, fill=1)
         c.setFillColor(INK)
@@ -98,19 +105,26 @@ class Deck:
         c = self.c
         c.setFillColor(color)
         c.setFont(font, size)
-        words = text.split()
-        line = ""
-        for word in words:
-            trial = f"{line} {word}".strip()
-            if c.stringWidth(trial, font, size) <= width:
-                line = trial
-            else:
+        # Explicit newlines separate lines/blocks; the wrapper only breaks
+        # overlong lines. This keeps bullet lists readable on a shared screen.
+        for chunk in text.split("\n"):
+            if chunk == "":
+                y -= leading * 0.55
+                continue
+            words = chunk.split()
+            line = ""
+            for word in words:
+                trial = f"{line} {word}".strip()
+                if c.stringWidth(trial, font, size) <= width:
+                    line = trial
+                else:
+                    c.drawString(x, y, line)
+                    y -= leading
+                    line = word
+            if line:
                 c.drawString(x, y, line)
                 y -= leading
-                line = word
-        if line:
-            c.drawString(x, y, line)
-        return y - leading
+        return y
 
     def card(self, x, y, w, h, title, body, accent=GOLD):
         c = self.c
@@ -149,6 +163,14 @@ class Deck:
             cy -= row_h
         return cy
 
+    def link(self, text, url, x, y, size=8.5, color=MINT, font=MONO):
+        c = self.c
+        c.setFillColor(color)
+        c.setFont(font, size)
+        c.drawString(x, y, text)
+        w = c.stringWidth(text, font, size)
+        c.linkURL(url, (x, y - 2, x + w, y + size + 2), relative=0)
+
     def footer(self, label):
         c = self.c
         c.setFillColor(FAINT)
@@ -168,256 +190,339 @@ class Deck:
         self.c.save()
 
 
+def arrow(c, x1, y, x2, color=GOLD):
+    c.setStrokeColor(color)
+    c.setLineWidth(1.2)
+    c.line(x1, y, x2 - 7, y)
+    p = c.beginPath()
+    p.moveTo(x2, y)
+    p.lineTo(x2 - 9, y + 4)
+    p.lineTo(x2 - 9, y - 4)
+    p.close()
+    c.setFillColor(color)
+    c.drawPath(p, fill=1, stroke=0)
+
+
 def build():
     d = Deck(OUT)
 
-    # 1 — cover
+    # ————————————————————— 1 · COVER —————————————————————
     d.page()
-    d.kicker("BONDRA PROTOCOL · CARDANO")
-    d.title("Fixed-term bonds, on chain.", size=56, y=H - 170, italic_part="on chain.")
+    d.kicker("BONDRA · CARDANO DEVX HACKATHON 2026")
+    d.title("The certificate", size=40, y=H - 150)
+    d.title("changes hands.", size=40, y=H - 196)
+    d.title("The remaining", size=40, y=H - 242, italic_part="remaining")
+    d.title("payments follow.", size=40, y=H - 288)
     d.para(
-        "A transferable bond certificate with prefunded coupons, plus a separate loan desk. "
-        "Composed on IOG's contracts-library, enforced by Aiken.",
-        M, H - 300, 520, size=13, color=DIM, leading=21,
+        "Bondra lets Cardano treasuries issue transferable, fixed-term ADA "
+        "certificates with coupons funded upfront.",
+        M, H - 340, 360, size=13, color=TEXT, leading=21,
     )
+    d.para(
+        "A bearer certificate carries the unclaimed coupons and the principal claim. "
+        "Whoever holds it owns what is left — no registry, no transfer agent.",
+        M, 168, 360, size=10.5, color=DIM, leading=17,
+    )
+
+    if CERT.exists():
+        d.c.setFillColor(HexColor("#1a1c22"))
+        d.c.roundRect(452, 92, 344, 300, 6, stroke=0, fill=1)
+        d.c.drawImage(
+            str(CERT), 460, 100, width=328, height=284,
+            preserveAspectRatio=True, anchor="c", mask="auto",
+        )
+        d.c.setFillColor(FAINT)
+        d.c.setFont(MONO, 7)
+        d.c.drawString(460, 78, "THE REAL CERTIFICATE · SIMULATED ADA")
+
     d.c.setFillColor(GOLD)
-    d.c.setFont(MONO, 9)
-    d.c.drawString(M, 120, "DEPOSIT > CERTIFICATE > COUPON STEPS > MATURITY")
-    d.c.setFillColor(FAINT)
     d.c.setFont(MONO, 8)
-    d.c.drawString(M, 96, "CARDANO DEVX HACKATHON · DECEMBER 2026")
+    d.c.drawString(M, 118, "100 ADA PRINCIPAL  ·  FOUR 2.50 ADA COUPONS  ·  TRANSFERABLE AT ANY STEP")
     d.footer("01 · COVER")
     d.end()
 
-    # 2 — the gap
+    # ————————————————————— 2 · WHO FUNDS —————————————————————
     d.page()
-    d.kicker("THE GAP")
-    d.title("Bonds on Cardano lack custody, events and transfer.")
-    y = H - 250
-    d.card(M, y, 230, 110, "No transferable primitive",
-           "Certificates are receipts: they cannot be sold, so holders are locked in until maturity.")
-    d.card(M + 246, y, 230, 110, "Yield without a desk",
-           "ADA sits idle; fixed-term credit needs a pool, collateral and settlement — not a spreadsheet.")
-    d.card(M + 492, y, 230, 110, "Trust by promise",
-           "Coupon schedules, deadlines and LTV enforced by an operator cannot be verified by a buyer.")
-    d.c.setFillColor(GOLD)
-    d.c.setFont(MONO_B, 8)
-    d.c.drawString(M, 312, "CARDANO DEFI 51.3/100   ·   ON-CHAIN CREDIT 42.5   ·   YIELD VAULTS 36.3   ·   LENDING UTILISATION 1.0%")
-    d.c.setFillColor(FAINT)
-    d.c.setFont(MONO, 7)
-    d.c.drawString(M, 296, "SOURCE: CARDANO DEFI ECOSYSTEM ASSESSMENT, DEC 2026 — 25 CATEGORIES, TIER-WEIGHTED")
+    d.kicker("WHO FUNDS THE COUPONS")
+    d.title("The treasury funds the coupons upfront.", italic_part="upfront.")
+
+    c = d.c
+    # flow A — sponsor to reserve
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(M, 330, 200, 92, 10, stroke=1, fill=1)
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(M + 14, 400, "SPONSORING TREASURY")
+    d.para("already budgets holder incentives", M + 14, 382, 172, size=9, color=DIM, leading=13)
+
+    arrow(c, M + 208, 368, 314)
+    c.setFillColor(FAINT); c.setFont(MONO, 7)
+    c.drawString(M + 214, 318, "FUNDS UPFRONT")
+
+    c.setFillColor(INK2); c.setStrokeColor(GOLD)
+    c.roundRect(316, 330, 250, 92, 10, stroke=1, fill=1)
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(330, 400, "PREFUNDED COUPON RESERVE")
+    d.para("6,000 ADA for a 100,000 ADA series.\nCoupons are covered by construction.",
+           330, 382, 222, size=9, color=DIM, leading=13)
+
+    # flow B — holder to certificate
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(M, 190, 160, 92, 10, stroke=1, fill=1)
+    c.setFillColor(MINT); c.setFont(MONO_B, 8)
+    c.drawString(M + 14, 260, "HOLDER")
+    d.para("deposits 100 ADA principal", M + 14, 242, 132, size=9, color=DIM, leading=13)
+
+    arrow(c, M + 168, 228, 236)
+    c.setFillColor(FAINT); c.setFont(MONO, 7)
+    c.drawString(M + 172, 178, "PRINCIPAL")
+
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(238, 190, 190, 92, 10, stroke=1, fill=1)
+    c.setFillColor(MINT); c.setFont(MONO_B, 8)
+    c.drawString(252, 260, "CERTIFICATE")
+    d.para("minted at the holder's stake credential.\nThe step lives in the asset name.",
+           252, 242, 162, size=9, color=DIM, leading=13)
+
+    arrow(c, 434, 228, 502)
+    c.setFillColor(FAINT); c.setFont(MONO, 7)
+    c.drawString(438, 178, "BEARER")
+
+    c.setFillColor(INK2); c.setStrokeColor(GOLD)
+    c.roundRect(504, 190, 282, 92, 10, stroke=1, fill=1)
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(518, 260, "WHAT THE CERTIFICATE CARRIES")
+    d.para("four 2.50 ADA coupons · 100 ADA principal at maturity.\nSell it and both claims move.",
+           518, 242, 254, size=9, color=DIM, leading=13)
+
     d.para(
-        "Bondra answers with one composed object: a CIP-113 certificate whose step lives in the asset "
-        "name, a coupon token whose value lives in the asset name, and a loan desk whose terms live in "
-        "a governed Settings datum.",
-        M, 190, W - 2 * M, size=12, color=TEXT, leading=19,
+        "The loan desk is a separate product: ADA against overcollateralised escrows. "
+        "It can grow the reserve, but the coupons never depend on borrower demand.",
+        M, 132, W - 2 * M, size=11, color=TEXT, leading=18,
     )
-    d.footer("02 · PROBLEM")
+    d.footer("02 · THE FUNDING MODEL")
     d.end()
 
-    # 3 — the instrument
-    d.page()
-    d.kicker("THE INSTRUMENT · BOND-4")
-    d.title("Deposit once, claim in steps, retire at maturity.")
-    steps = [
-        ("DEPOSIT", "principal > vault\ncertificate step 0 minted"),
-        ("CLAIM k", "cert advances\ncoupon cNt(amount k) minted"),
-        ("REDEEM", "burn cNt at vault\npaid exactly its name"),
-        ("MATURITY", "cert retires\nprincipal coupon minted"),
-    ]
-    x = M
-    for i, (t, b) in enumerate(steps):
-        d.c.setFillColor(INK2)
-        d.c.setStrokeColor(HexColor("#3a3320") if i < 3 else LINE)
-        d.c.roundRect(x, H - 360, 165, 130, 10, stroke=1, fill=1)
-        d.c.setFillColor(GOLD)
-        d.c.setFont(MONO_B, 8)
-        d.c.drawString(x + 14, H - 250, t)
-        d.c.setFillColor(DIM)
-        d.c.setFont(SANS, 9.5)
-        for j, line in enumerate(b.split("\n")):
-            d.c.drawString(x + 14, H - 274 - j * 16, line)
-        x += 180
-    d.c.setFillColor(FAINT)
-    d.c.setFont(MONO, 8)
-    d.c.drawString(M, H - 400, "DEMO PARAMETERS · 100 ADA UNIT · 4 STEPS · 2.50 ADA/STEP · 10% PER TERM")
-    d.para(
-        "Coupon terms are baked into the vault's coupon policy at deploy time — the vault needs no "
-        "oracle and no schedule keeper. Whoever holds the certificate when a step arrives receives "
-        "that coupon.",
-        M, H - 446, W - 2 * M, size=12, color=TEXT, leading=19,
-    )
-    d.footer("03 · MECHANISM")
-    d.end()
-
-    # 4 — transferability
-    d.page()
-    d.kicker("WHY IT IS A BOND, NOT A RECEIPT")
-    d.title("The certificate is the claim — sell it and the future follows.")
-    d.para(
-        "The certificate is a CIP-113 asset at the holder's stake credential. Transferring it moves "
-        "the remaining coupons and the principal claim atomically: the vault never learns who owns it.",
-        M, H - 170, 700, size=12, color=TEXT, leading=19,
-    )
-    y = H - 300
-    d.table(M, y, [
-        ["Coupon token", "cNt · asset name = lovelace amount"],
-        ["Redemption", "burn-to-pay at the vault · exact"],
-        ["Double redeem", "impossible — the token is destroyed"],
-        ["Graduation", "principal-only coupon at maturity"],
-        ["Custody", "programmable logic base, holder-staked"],
-    ], [220, 520], header=["PROPERTY", "ENFORCED BY"])
-    d.card(M + 470, 120, 260, 120, "The test that matters",
-           "Transfer the certificate, then have the new holder claim the rest. Walked in the browser "
-           "demo and covered by the library's e2e.")
-    d.footer("04 · TRANSFERABILITY")
-    d.end()
-
-    # 5 — loan desk
+    # ————————————————————— 3 · TRANSFER —————————————————————
     d.page("mint")
-    d.kicker("THE LOAN DESK", color=MINT)
-    d.title("Collateral locks, notes unlock, interest funds coupons.")
-    y = H - 200
-    d.card(M, 250, 340, 140, "One script, datum-dispatched",
-           "Pool UTxOs carry PoolDatum; escrows carry LoanEscrowDatum. Branches find each other from "
-           "their own input address — no self-referential script parameters.")
-    d.card(M + 360, 250, 340, 140, "One-shot notes",
-           "Opening a loan spends the borrower's seed UTxO to mint a note NFT. Burning exactly -1 is "
-           "the only way collateral leaves.")
-    rows = [
-        ["Lend", "note +1 · escrow created · pool -principal · LTV bound"],
-        ["Settle", "note -1 · pool +principal+interest · escrow paired"],
-        ["Repay", "borrower signs · debt settled · collateral back"],
-        ["Liquidate", "after deadline · keeper settles debt from collateral · remainder back"],
-    ]
-    d.table(M, 222, rows, [110, 630], header=["REDEEMER", "MUST HOLD"], row_h=18)
-    d.para("Interest is linear per coupon step from the open-time Settings snapshot; there is no oracle anywhere in the desk.",
-           M, 112, W - 2 * M, size=11, color=DIM, leading=17)
-    d.footer("05 · LOAN DESK")
-    d.end()
+    d.kicker("THE TRANSFER", color=MINT)
+    d.title("Watch the remaining payments move.", italic_part="move.")
+    c = d.c
 
-    # 6 — composition
-    d.page()
-    d.kicker("COMPOSED, NOT FORKED")
-    d.title("Reuse the library where it is strong; write only what is missing.")
-    y = H - 200
-    d.card(M, 170, 350, 200, "contracts-library (reused)",
-           "Event-triggered assets · vault + coupon policy · issuance minting · programmable logic "
-           "base custody · registry · Settings governance (typed) · MeshJS builders.")
-    d.card(M + 370, 170, 350, 200, "Bondra (new)",
-           "loan_desk spend validator (pool + escrows) · loan_note one-shot policy · settings "
-           "envelope + interest/LTV math · MeshJS loan builders + CLI · 5-screen web app + demo engine.")
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(M, 150, 330, 260, 10, stroke=1, fill=1)
+    c.setFillColor(MINT); c.setFont(MONO_B, 8)
+    c.drawString(M + 16, 386, "HOLDER · AFTER COUPON 1")
     d.para(
-        "The whole product stays inside the hackathon brief: cardano-init scaffold, contracts-library "
-        "as the load-bearing core, and tests for every validator Bondra adds.",
-        M, 110, W - 2 * M, size=11, color=DIM, leading=17,
+        "• Coupon 1 — redeemed: 2.50 ADA paid\n\n"
+        "• Coupons 2–4 — unclaimed, travel with it\n\n"
+        "• Principal — 100 ADA at maturity\n\n"
+        "• Holds — the certificate",
+        M + 16, 354, 298, size=10.5, color=DIM, leading=16,
     )
-    d.footer("06 · ARCHITECTURE")
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(M + 16, 166, "7.50 ADA STILL INSIDE")
+
+    arrow(c, 394, 280, 446)
+    c.setFillColor(FAINT); c.setFont(MONO, 7)
+    c.drawString(398, 290, "TRANSFER")
+
+    c.setFillColor(INK2); c.setStrokeColor(MINT)
+    c.roundRect(456, 150, 330, 260, 10, stroke=1, fill=1)
+    c.setFillColor(MINT); c.setFont(MONO_B, 8)
+    c.drawString(472, 386, "BUYER · AFTER TRANSFER")
+    d.para(
+        "• Receives coupons 2–4: 7.50 ADA\n\n"
+        "• Receives the 100 ADA principal claim\n\n"
+        "• Pays the agreed price\n\n"
+        "• Holds the same certificate, same asset",
+        472, 354, 298, size=10.5, color=DIM, leading=16,
+    )
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(472, 166, "NOTHING ELSE MOVES")
+
+    d.para(
+        "The certificate is the claim. There is no registry update and no second instrument: "
+        "the remaining coupons and the principal right are inside the asset that changed hands.",
+        M, 112, W - 2 * M, size=10.5, color=TEXT, leading=16,
+    )
+    d.footer("03 · THE PAYOFF")
     d.end()
 
-    # 7 — governance & safety
+    # ————————————————————— 4 · EVIDENCE —————————————————————
     d.page()
-    d.kicker("GOVERNANCE & SAFETY")
-    d.title("No admin key inside the desk. Terms are read, visible, delayed.")
-    y = H - 210
-    d.table(M, y, [
-        ["pause_protocol", "stops new minting and lending; exits stay open"],
-        ["interest_bps_per_step", "linear per-step interest, snapshotted at open"],
-        ["max_ltv_bps", "principal × 10,000 ≤ collateral × LTV"],
-        ["loan_term_steps", "deadline = opened_at + term × interval"],
-    ], [230, 500], header=["SETTINGS FIELD", "EFFECT"])
-    d.card(M, 120, 350, 120, "Two-transaction lifecycle",
-           "Propose → delay → apply, via the library's typed Settings. Every desk spend takes the "
-           "Settings UTxO as a reference input, so its use is visible on chain.")
-    d.card(M + 370, 120, 350, 120, "Disclosed limits",
-           "ADA-only collateral · no partial repay · no keeper bounty · pause blocks new loans only · "
-           "rate/term locked at open. All in spec/bondra.md.")
-    d.footer("07 · SAFETY")
+    d.kicker("EVIDENCE")
+    d.title("What actually ran on Cardano.", italic_part="ran")
+
+    c = d.c
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(M, 232, 350, 158, 10, stroke=1, fill=1)
+    c.setFillColor(MINT); c.setFont(MONO_B, 8)
+    c.drawString(M + 16, 372, "LOAN DESK · PREPROD")
+    for i, (big, label) in enumerate([("150 ADA", "COLLATERAL LOCKED"), ("50 ADA", "BORROWED"), ("50 ADA", "REPAID · 0 INTEREST")]):
+        c.setFillColor(TEXT); c.setFont(SERIF, 23)
+        c.drawString(M + 16 + i * 112, 322, big)
+        c.setFillColor(FAINT); c.setFont(MONO, 6.5)
+        c.drawString(M + 16 + i * 112, 308, label)
+    c.setStrokeColor(LINE); c.line(M + 16, 294, M + 334, 294)
+    d.para("split pool: 10 + 50 ADA inputs; the desk recovered the debt and returned the remainder.",
+           M + 16, 276, 318, size=8.8, color=DIM, leading=13)
+
+    c.setFillColor(INK2); c.setStrokeColor(LINE)
+    c.roundRect(M + 370, 232, 350, 158, 10, stroke=1, fill=1)
+    c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+    c.drawString(M + 386, 372, "CERTIFICATE WALKTHROUGH · SIMULATION")
+    c.setFillColor(TEXT); c.setFont(SERIF, 19)
+    c.drawString(M + 386, 322, "mint › claim › redeem › transfer")
+    c.setStrokeColor(LINE); c.line(M + 386, 304, M + 704, 304)
+    d.para("no funds move in this walkthrough; the buyer receives the unclaimed coupons and principal claim.",
+           M + 386, 284, 318, size=8.8, color=DIM, leading=13)
+
+    d.link("OPEN  3ad9c209…bd69a624  ↗", OPEN_TX, M, 204, size=8)
+    d.link("REPAY 05c93b5f…d9fceaee  ↗", REPAY_TX, M + 370, 204, size=8)
+
+    d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
+    d.c.drawString(M, 184, "EVERY HASH OPENS THE PREPROD EXPLORER")
+    d.c.drawString(M + 370, 184, "HOSTED DEMO: CERTIFICATE ONLY, CLEARLY LABELLED")
+
+    d.c.setFillColor(LINE)
+    d.c.line(M, 152, W - M, 152)
+
+    d.para(
+        "ContractsLibrary supplies the CIP-113 vault, coupon policy and typed Settings. "
+        "Bondra adds the Aiken loan desk, the MeshJS builders and the app.",
+        M, 128, W - 2 * M, size=10.5, color=TEXT, leading=16,
+    )
+    d.footer("04 · EVIDENCE")
     d.end()
 
-    # 8 — evidence
-    d.page("mint")
-    d.kicker("EVIDENCE", color=MINT)
-    d.title("Everything claimed here is buildable and tested.")
-    y = H - 210
-    rows = [
-        ["Aiken validators", "25 checks · 0 errors · 0 warnings"],
-        ["Devnet integration", "11/11 · Settings → pool → open → repay → pause"],
-        ["Bond CLI flow", "settings → core → bond → deposit → claim → graduate → redeems"],
-        ["Off-chain", "tsc clean · 9/9 unit tests · blueprint bundled"],
-        ["Web app", "production build · full lifecycle walked in a browser"],
-    ]
-    d.table(M, y, rows, [260, 470], header=["LAYER", "RESULT"], row_h=22)
-    d.card(M, 110, 720, 110, "Reproduce",
-           "just build && just test (devnet leg self-skips). On Windows run devnet/scripts/devnet-test.sh "
-           "under WSL. The UI: just -f ui/Justfile dev.")
-    d.footer("08 · EVIDENCE")
-    d.end()
-
-    # 9 — economics (the hackathon asks for possible profitability)
+    # ————————————————————— 5 · WHO PAYS —————————————————————
     d.page()
     d.kicker("POSSIBLE PROFITABILITY")
-    d.title("An issuance rail, prefunded by the sponsor.")
-    d.card(M, 300, 226, 150, "Prefunded coupons",
-           "A DAO treasury sponsors a capped series and funds the coupon reserve upfront. Coupons "
-           "are covered by construction — they never depend on borrower demand.")
-    d.card(M + 244, 300, 226, 150, "Issuance fee",
-           "Bondra charges 50–100 bps of the raise plus servicing, quoted separately from network "
-           "costs. First payer: a treasury that already budgets holder incentives.")
-    d.card(M + 488, 300, 226, 150, "Desk upside",
-           "Borrower interest (300 bps/step ~12%/term) grows the pool. Break-even ~48% "
-           "utilisation against a 6%/term coupon + 50 bps origination; below that the reserve covers.")
-    d.c.setFillColor(GOLD)
-    d.c.setFont(MONO_B, 8)
-    d.c.drawString(M, 272, "COUPON 6%/TERM · BORROWER 300 BPS/STEP · ORIGINATION 50 BPS · BREAK-EVEN ~48% UTILISATION")
+    d.title("Who pays Bondra? A sponsoring treasury.", italic_part="sponsoring treasury.")
+
+    c = d.c
+    boxes = [
+        (M, 210, "100,000 ADA SERIES", "a capped series,\nnot an open-ended fund"),
+        (M + 236, 210, "6,000 ADA PREFUNDED", "6% / term coupon reserve\nfunded at issuance"),
+        (M + 472, 200, "500–1,000 ADA FEES", "50–100 bps gross\nissuance fee"),
+    ]
+    for x, w, head, body in boxes:
+        c.setFillColor(INK2); c.setStrokeColor(GOLD if "FEES" in head else LINE)
+        c.roundRect(x, 262, w, 104, 10, stroke=1, fill=1)
+        c.setFillColor(GOLD); c.setFont(MONO_B, 8)
+        c.drawString(x + 14, 342, head)
+        d.para(body, x + 14, 324, w - 28, size=9.5, color=DIM, leading=14)
+    arrow(c, M + 214, 314, M + 236)
+    arrow(c, M + 450, 314, M + 472)
+
+    d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
+    d.c.drawString(M, 246, "PROPOSED PRICING · SERVICING QUOTED SEPARATELY · NETWORK COSTS PASS-THROUGH")
+
     d.para(
-        "Why now: Cardano DeFi scores 51.3/100 with no shared vault standard, and the holder can "
-        "sell the certificate before maturity — an exit a locked vault receipt cannot offer. No "
-        "emissions and no protocol token: the reserve pays the instrument, fees are a governance "
-        "switch rather than a premise.",
-        M, 220, W - 2 * M, size=11, color=TEXT, leading=18,
+        "The first customer already budgets holder incentives. It commits the coupon reserve "
+        "upfront, so the instrument is covered by construction; Bondra charges for issuance and "
+        "servicing rather than promising a yield it cannot fund.",
+        M, 196, W - 2 * M, size=11, color=TEXT, leading=18,
     )
-    d.footer("09 · ECONOMICS")
+    d.para(
+        "The 48% desk-utilisation figure is a modeled coupon-cost offset, not operating "
+        "break-even. Assumptions and the 1%-utilisation case are in Appendix A2.",
+        M, 138, W - 2 * M, size=9.5, color=DIM, leading=15,
+    )
+    d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
+    d.c.drawString(M, 108, "NO EMISSIONS · NO PROTOCOL TOKEN · THE RESERVE PAYS THE INSTRUMENT")
+    d.footer("05 · BUSINESS MODEL")
     d.end()
 
-    # 10 — the app
+    # ————————————————————— 6 · CLOSE —————————————————————
     d.page()
-    d.kicker("THE APP")
-    d.title("Five screens that make the mechanism obvious.")
-    y = H - 190
-    d.table(M, y, [
-        ["Overview", "TVL · pool · coupon yield · the instrument"],
-        ["Mint bond", "order ticket · certificate preview · total return"],
-        ["My bonds", "coupon timeline · claim · redeem · transfer · graduate"],
-        ["Loan desk", "LTV-checked open · positions · repay / liquidate · fund"],
-        ["Governance", "current + pending settings · propose/apply · hashes"],
-    ], [190, 540], header=["SCREEN", "WHAT IT SHOWS"], row_h=22)
-    d.card(M, 120, 720, 130, "Killer demo (60 s)",
-           "Mint > wait a step > claim > redeem > transfer to the buyer persona > claim as buyer > "
-           "graduate > redeem principal. Demo cadence 15 s; production vaults bake contractual intervals.")
-    d.footer("10 · APP")
+    d.kicker("NEXT MILESTONE")
+    d.title("One paid treasury pilot.", size=44, italic_part="paid")
+    d.para(
+        "A capped series from one treasury, with measured issuance and servicing costs. "
+        "That is the milestone; the loan desk remains a separate experiment.",
+        M, H - 210, 560, size=12, color=TEXT, leading=20,
+    )
+
+    d.card(M, 230, 210, 110, "One sponsor", "a treasury that already pays holder incentives")
+    d.card(M + 226, 230, 210, 110, "One series", "capped size, prefunded coupon reserve")
+    d.card(M + 452, 230, 210, 110, "Measured", "issuance and servicing cost per series")
+
+    d.c.setFillColor(GOLD); d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 196, "TEAM")
+    d.c.setFillColor(TEXT); d.c.setFont(SANS, 12)
+    d.c.drawString(M + 70, 196, "Bondra · rahaman786mys")
+
+    d.c.setFillColor(GOLD); d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 168, "REPOSITORY")
+    d.link("github.com/rahaman786mys/bondra", REPO, M + 92, 168, size=9)
+    d.c.setFillColor(GOLD); d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 144, "HOSTED DEMO")
+    d.link("rahaman786mys.github.io/bondra", DEMO, M + 100, 144, size=9)
+
+    d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
+    d.c.drawString(M, 106, "THE CERTIFICATE CHANGES HANDS · THE REMAINING PAYMENTS FOLLOW")
+    d.footer("06 · CLOSE")
     d.end()
 
-    # 11 — close
+    # ————————————————————— A1 · EVIDENCE DETAIL —————————————————————
     d.page()
-    d.kicker("WHY BONDRA")
-    d.title("A real DeFi object, composed from the library.", size=32, y=H - 120)
-    d.card(M, 258, 350, 110, "Real",
-           "Fixed-term credit with transferable claims, collateralized lending and on-chain "
-           "settlement — not a token wrapper.")
-    d.card(M + 370, 258, 350, 110, "Composed",
-           "contracts-library for the bond and governance; Bondra for the desk and the product. "
-           "Every addition tested.")
-    d.card(M, 130, 350, 110, "Legible",
-           "Spec, invariants and threat model in the repo; every parameter visible on chain; a UI "
-           "that teaches the mechanism.")
-    d.card(M + 370, 130, 350, 110, "Next",
-           "Multi-asset collateral with oracle-priced LTV · partial repay · coupon marketplace · "
-           "governance over Settings.")
-    d.c.setFillColor(GOLD)
-    d.c.setFont(MONO, 9)
-    d.c.drawString(M, 86, "REPOSITORY · github.com/rahaman786mys/bondra   ·   TEAM · rahaman786mys")
-    d.footer("11 · CLOSE")
+    d.kicker("APPENDIX A1 · EVIDENCE DETAIL")
+    d.title("Verified against the candidate commit.", size=34)
+    d.table(
+        M, H - 180,
+        [
+            ["Aiken validators", "25 checks · 0 errors · 0 warnings"],
+            ["Off-chain unit tests", "9 / 9"],
+            ["Devnet CI run", "11 tests: 9 unit + 2 Yaci end-to-end"],
+            ["Yaci end-to-end", "open + repay on a split pool · paused lending rejected"],
+            ["Preprod loan desk", "open and repay receipts, slide 4"],
+            ["Hosted demo", "certificate walkthrough only · no funds move"],
+        ],
+        [190, 540], header=["LAYER", "RESULT"], row_h=26,
+    )
+    d.para(
+        "Reproduce locally with just build && just test (the devnet leg is required in the "
+        "submission environment). The same suite runs on every push in GitHub Actions.",
+        M, 212, W - 2 * M, size=10.5, color=TEXT, leading=17,
+    )
+    d.link("CI workflow · github.com/rahaman786mys/bondra/actions/workflows/ci.yml", CI, M, 164, size=8)
+    d.para(
+        "Only the SHA submitted by 13 December 2026, 18:00 UTC is judged; this deck describes "
+        "that commit. Test counts are from the exact candidate, not an earlier revision.",
+        M, 128, W - 2 * M, size=9, color=FAINT, leading=14,
+    )
+    d.footer("A1 · EVIDENCE")
+    d.end()
+
+    # ————————————————————— A2 · MECHANICS & ECONOMICS —————————————————————
+    d.page()
+    d.kicker("APPENDIX A2 · MECHANICS & ECONOMICS")
+    d.title("How the desk prices, and what 48% means.", size=32)
+    d.table(
+        M, H - 180,
+        [
+            ["Escrow datum", "borrower · note policy · principal · collateral · opened_at · rate · term"],
+            ["Interest", "finite upper validity bound, capped at the term"],
+            ["Rate / term", "snapshotted at open; Settings changes apply to new loans"],
+            ["Escrow pairing", "exactly one escrow per transaction; datum and value from one output"],
+            ["Pause", "gates mint/lend only; repay, settle and liquidation stay open"],
+            ["Liquidation", "debt recovered from collateral · remainder to the borrower"],
+        ],
+        [190, 540], header=["INVARIANT", "ENFORCEMENT"], row_h=24,
+    )
+
+    d.c.setFillColor(GOLD); d.c.setFont(MONO_B, 8)
+    d.c.drawString(M, 190, "THE 48% FIGURE IS A MODELED COUPON-COST OFFSET")
+    d.para(
+        "6% coupon ÷ (12% borrower interest + 0.5% origination) gives about 48% desk utilisation. "
+        "It assumes equal bond and desk capital, four full interest steps at 300 bps and a "
+        "collected 50 bps origination fee. At 1% utilisation the same model yields 0.125% of "
+        "desk capital per term, before costs. Operating break-even additionally requires fee "
+        "revenue to cover issuance, servicing, security and acquisition.",
+        M, 168, W - 2 * M, size=9.5, color=DIM, leading=15,
+    )
+    d.footer("A2 · MECHANICS")
     d.end()
 
     d.save()

@@ -22,15 +22,19 @@ export default function Bonds({
   const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; error?: string; simulated?: boolean } | null>(null);
   const [stamp, setStamp] = useState(0);
 
-  const mine = demoState.bonds.filter((b) => b.holder === demoState.persona && !b.principalRedeemed);
+  const mine = demoState.bonds
+    .filter((b) => b.holder === demoState.persona && !b.principalRedeemed)
+    .sort((a, b) => b.startedAt - a.startedAt);
   const others = demoState.bonds.filter((b) => b.holder !== demoState.persona);
+  const [justTransferred, setJustTransferred] = useState<string | null>(null);
 
-  const run = (title: string, fn: () => { ok: boolean; error?: string }) => {
+  const run = (title: string, fn: () => { ok: boolean; error?: string }, onSuccess?: () => void) => {
     setTx({ title, stage: "building", simulated: true });
     setTimeout(() => {
       const res = fn();
       if (res.ok) setStamp((s) => s + 1);
       setTx(res.ok ? { title, stage: "success", simulated: true } : { title, stage: "error", error: res.error, simulated: true });
+      if (res.ok) onSuccess?.();
     }, 520);
   };
 
@@ -47,6 +51,23 @@ export default function Bonds({
           over — drag it to the buyer docket.
         </p>
       </div>
+
+      {justTransferred && demoState.persona === "you" ? (
+        <div className="note transfer-note" style={{ marginBottom: 18 }}>
+          <strong>Certificate handed over.</strong> The remaining coupons and the principal claim
+          travelled with it.
+          <button
+            className="btn primary small"
+            style={{ marginLeft: 10 }}
+            onClick={() => {
+              demo.setPersona("buyer");
+              setJustTransferred(null);
+            }}
+          >
+            View as Buyer
+          </button>
+        </div>
+      ) : null}
 
       {mine.length === 0 ? (
         <Reveal>
@@ -81,9 +102,16 @@ export default function Bonds({
                 // Capture the recipient at click time: run() executes after the
                 // stamp animation, by which point the persona may have changed.
                 const to = demoState.persona === "you" ? "buyer" : "you";
-                run("Transfer certificate", () => demo.transfer(b.id, to));
+                run(
+                  "Transfer certificate",
+                  () => demo.transfer(b.id, to),
+                  () => {
+                    if (to === "buyer") setJustTransferred(b.id);
+                  },
+                );
               }}
               onBurnStep={(step) => run("Redeem coupon", () => demo.redeemStep(b.id, step))}
+              toLabel={demoState.persona === "you" ? "demo buyer" : "the holder"}
             />
           ))}
         </div>
@@ -133,7 +161,24 @@ export default function Bonds({
           title={tx.simulated ? `${tx.title} (simulated)` : tx.title}
           state={tx.stage}
           error={tx.error}
+          note={
+            tx.stage === "success" && tx.title === "Transfer certificate"
+              ? "The unclaimed coupons and the right to principal at maturity moved with the certificate."
+              : undefined
+          }
           onClose={() => setTx(null)}
+          primary={
+            tx.stage === "success" && tx.title === "Transfer certificate" && demoState.persona === "you"
+              ? {
+                  label: "View as Buyer",
+                  onClick: () => {
+                    setTx(null);
+                    demo.setPersona("buyer");
+                    setJustTransferred(null);
+                  },
+                }
+              : undefined
+          }
         />
       ) : null}
     </>
@@ -145,6 +190,7 @@ function BondSheet({
   stepMs,
   t,
   stamp,
+  toLabel,
   onClaim,
   onRedeem,
   onGraduate,
@@ -156,6 +202,7 @@ function BondSheet({
   stepMs: number;
   t: number;
   stamp: number;
+  toLabel: string;
   onClaim: () => void;
   onRedeem: () => void;
   onGraduate: () => void;
@@ -240,7 +287,13 @@ function BondSheet({
                   {isDue ? (
                     <button className="btn primary small" onClick={onClaim}>Claim</button>
                   ) : claimed ? (
-                    <span className={`chip ${held ? "cobalt" : "plain"}`} style={{ transform: "none" }}>{held ? "held" : "paid"}</span>
+                    held ? (
+                      <button className="btn green small" onClick={() => onBurnStep(step)}>
+                        Redeem {ada(held.amount)} ADA
+                      </button>
+                    ) : (
+                      <span className="chip plain" style={{ transform: "none" }}>paid</span>
+                    )
                   ) : (
                     <span className="chip plain" style={{ transform: "none" }}>locked</span>
                   )}
@@ -286,10 +339,10 @@ function BondSheet({
 
         <div className="spread" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--rule)", flexWrap: "wrap", gap: 10 }}>
           <div className="row wrap">
-            <button className="btn ghost small" onClick={onRedeem} disabled={heldValue === 0}>
-              Redeem coupons{heldValue > 0 ? ` · +${ada(heldValue)} ADA` : ""}
+            <button className="btn green small" onClick={onRedeem} disabled={heldValue === 0}>
+              {heldValue > 0 ? `Redeem ${ada(heldValue)} ADA` : "Redeem coupons"}
             </button>
-            <TransferPanel bond={bond} onTransfer={onTransfer} disabled={bond.graduated} />
+            <TransferPanel bond={bond} onTransfer={onTransfer} disabled={bond.graduated} toLabel={toLabel} />
           </div>
           <span className="mini-label">{bond.held.length} coupons held · {bond.redeemed} redeemed</span>
         </div>
@@ -336,7 +389,14 @@ function TearTray({ bond, onBurn }: { bond: DemoBond; onBurn: (step: number) => 
                   if (hit) onBurn(h.step);
                 }}
                 onClick={() => onBurn(h.step)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onBurn(h.step);
+                  }
+                }}
                 role="button"
+                tabIndex={0}
                 aria-label={`Redeem coupon ${h.step} for ${ada(h.amount)} ADA`}
               >
                 <div className="k">COUPON {h.step}</div>
@@ -362,10 +422,12 @@ function TransferPanel({
   bond,
   onTransfer,
   disabled,
+  toLabel,
 }: {
   bond: DemoBond;
   onTransfer: () => void;
   disabled: boolean;
+  toLabel: string;
 }) {
   const reduce = useStill();
   const [open, setOpen] = useState(false);
@@ -376,8 +438,8 @@ function TransferPanel({
 
   return (
     <>
-      <button className="btn ghost small" onClick={() => setOpen((o) => !o)}>
-        {open ? "Close the docket" : "Transfer by hand"}
+      <button className="btn primary small" onClick={() => setOpen((o) => !o)}>
+        {open ? "Close the docket" : `Transfer to ${toLabel}`}
       </button>
       <AnimatePresence>
         {open ? (

@@ -11,6 +11,7 @@ import Governance from "./screens/Governance.js";
 import { useStill } from "./components/Ink.js";
 import { Backdrop } from "./components/Backdrop.js";
 import { PreprodBoard } from "./components/PreprodBoard.js";
+import { Receipts } from "./components/Receipts.js";
 
 export type Tab = "overview" | "deposit" | "bonds" | "loans" | "governance";
 
@@ -94,9 +95,9 @@ export default function App() {
                 <span className="glyph">{theme === "night" ? "☀" : "☾"}</span>
                 {theme === "night" ? "day" : "night"}
               </button>
-              <span className={`chip ${activeMode === "live" ? "green" : "plain"}`}>
+              <span className={`chip mode-chip ${activeMode === "live" ? "green" : "plain"}`}>
                 <span className="pip" />
-                {activeMode === "live" ? `live · ${live!.deployment.network}` : "simulated"}
+                {activeMode === "live" ? `live · ${live!.deployment.network}` : "Simulation"}
               </span>
               <span className={`chip ${paused ? "verm" : "plain"}`}>{paused ? "paused" : "open"}</span>
               <span className="rule-v" />
@@ -186,10 +187,11 @@ function WalletPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [board, setBoard] = useState(false);
+  const [receipts, setReceipts] = useState(false);
   const wallets = availableWallets();
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", rowGap: 8 }}>
       <div className="mode-switch">
         <button data-on={mode === "demo"} onClick={() => setMode("demo")}>Demo</button>
         <button
@@ -249,6 +251,10 @@ function WalletPanel({
         </button>
       )}
 
+      <button className="theme-btn" onClick={() => setReceipts(true)} title="The real preprod loan-desk transactions">
+        View preprod receipts
+      </button>
+
       {mode === "live" && !live.ctx && deployment.deployment ? (
         <button className="theme-btn" onClick={() => setBoard(true)} title="Read preprod without a wallet">
           preprod board
@@ -258,6 +264,8 @@ function WalletPanel({
       {board && deployment.deployment ? (
         <PreprodBoard deployment={deployment.deployment} onClose={() => setBoard(false)} />
       ) : null}
+
+      {receipts ? <Receipts onClose={() => setReceipts(false)} /> : null}
 
       {mode === "live" && live.error ? <span className="tiny verm">{live.error}</span> : null}
     </div>
