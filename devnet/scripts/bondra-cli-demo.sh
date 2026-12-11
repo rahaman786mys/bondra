@@ -8,16 +8,15 @@
 #
 #   bash scripts/bondra-cli-demo.sh
 #
-# The deployment files settings.json / bondra.json this writes are devnet-local
-# artifacts (gitignored) and are removed at the start of each run.
+# The CLI writes its deployment files into a temporary directory for this run.
 set -eu
 
 API_URL="http://localhost:8080/api/v1/"
 ADMIN_URL="http://localhost:10000"
-LOG=".yaci-devnet.log"
 YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OFFCHAIN="$ROOT/off-chain"
+LOG="$ROOT/devnet/.yaci-devnet.log"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
   echo "✗ yaci-devkit is not installed. Install it: npm install -g @bloxbean/yaci-devkit"
@@ -25,6 +24,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 DEVNET_PID=""
+DEMO_DIR=""
 
 any_alive() {
   for p in "$@"; do kill -0 "$p" 2>/dev/null && return 0; done
@@ -74,9 +74,9 @@ teardown() {
     echo "Recent devnet log:"
     tail -n 60 "$LOG" 2>/dev/null || true
   fi
-  # The deployment files name a devnet that is about to vanish; never leave a
-  # stale live-mode deployment behind.
-  rm -f "$OFFCHAIN/settings.json" "$OFFCHAIN/bondra.json" "$ROOT/ui/public/deployment.json"
+  if [ -n "$DEMO_DIR" ]; then
+    rm -rf -- "$DEMO_DIR"
+  fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
   exit "$status"
@@ -84,6 +84,9 @@ teardown() {
 trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
+
+DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bondra-cli-demo.XXXXXX")"
+mkdir "$DEMO_DIR/off-chain"
 
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 if command -v setsid >/dev/null 2>&1; then
@@ -145,6 +148,8 @@ probe();
 export CARDANO_NETWORK=preview
 export INDEXER_URL="$API_URL"
 export YACI_ADMIN_URL="$ADMIN_URL"
+# The CLI prefers Koios if a URL was exported by the caller.
+export KOIOS_URL=""
 export MNEMONIC="$(cd "$OFFCHAIN" && node --input-type=module -e "import { MeshWallet } from '@meshsdk/core'; console.log(MeshWallet.brew().join(' '));")"
 if [ -z "$MNEMONIC" ]; then
   echo "✗ could not generate a throwaway mnemonic"
@@ -152,13 +157,13 @@ if [ -z "$MNEMONIC" ]; then
 fi
 echo "Wallet mnemonic generated (throwaway, devnet-only; not printed)."
 
-rm -f "$OFFCHAIN/settings.json" "$OFFCHAIN/bondra.json"
-
-cd "$OFFCHAIN"
+# Keep the CLI's normal relative paths: settings.json, bondra.json and
+# ../ui/public/deployment.json all resolve inside the temporary directory.
+cd "$DEMO_DIR/off-chain"
 run() {
   echo ""
   echo "=== bondra $* ==="
-  npx tsx src/cli.ts "$@"
+  "$OFFCHAIN/node_modules/.bin/tsx" "$OFFCHAIN/src/cli.ts" "$@"
 }
 
 run settings-init 0

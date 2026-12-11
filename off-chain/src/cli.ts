@@ -466,29 +466,20 @@ async function closeLoanCmd(name: string, action: "Repay" | "Liquidate"): Promis
   const { loanTokenName } = await import("./loan.js");
   // Find the escrow by token name, then bind it to the note record by its
   // full asset unit — the label alone is ambiguous if a name was reused.
-  const { deskAddress } = loan.scripts;
-  const { decodeDeskDatum } = await import("./contract.js");
   const tokenHex = loanTokenName(name);
-  const utxos = await provider.fetchAddressUTxOs(deskAddress);
-  const matches = utxos
-    .map((utxo) => ({
-      utxo,
-      datum: utxo.output.plutusData ? decodeDeskDatum(utxo.output.plutusData) : null,
-    }))
-    .filter((m) => m.datum?.tokenName === tokenHex);
+  const matches = (await loan.escrows()).filter(({ datum }) => datum.tokenName === tokenHex);
   if (matches.length === 0) throw new Error(`No open escrow named ${name}.`);
 
   const recorded = (unit: string) =>
     bondraFile.notes[unit] ?? Object.values(bondraFile.notes).find((n) => n.unit === unit);
-  const withNote = matches.filter((m) => recorded(m.datum!.notePolicy + m.datum!.tokenName));
+  const withNote = matches.filter(({ datum }) => recorded(datum.notePolicy + datum.tokenName));
   if (withNote.length > 1) {
     throw new Error(
       `Multiple open escrows named "${name}" match recorded notes; ` +
         "close them from the web UI, which selects by unit.",
     );
   }
-  const chosen = withNote[0] ?? matches[0];
-  const datum = chosen.datum!;
+  const { utxo: escrow, datum } = withNote[0] ?? matches[0];
   const note = recorded(datum.notePolicy + datum.tokenName);
   if (!note) {
     throw new Error(
@@ -497,7 +488,6 @@ async function closeLoanCmd(name: string, action: "Repay" | "Liquidate"): Promis
         "loans opened elsewhere must be closed from the web UI with the open tx seed.",
     );
   }
-  const escrow = chosen.utxo;
   const address = await wallet.getChangeAddress();
   const built = action === "Repay"
     ? await loan.repayLoan({ escrowUtxo: escrow, datum, noteScript: note.noteScript, notePolicyId: note.notePolicyId })

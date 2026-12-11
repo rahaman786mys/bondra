@@ -1,4 +1,6 @@
 import { defineConfig } from "vite";
+import { cpSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
@@ -24,6 +26,9 @@ const uiRoot = fileURLToPath(new URL("./", import.meta.url));
 // base path; local `just frontend` keeps "/".
 export default defineConfig(() => {
   const { blockfrostKey, koiosUrl } = preprodEnv(uiRoot);
+  const githubPages = Boolean(process.env.GITHUB_PAGES);
+  const publicDir = resolve(uiRoot, "public");
+  const deploymentFile = resolve(publicDir, "deployment.json");
 
   // Browsers cannot call either indexer directly (no CORS headers). `just
   // frontend` and `just dev` proxy server-side; deployment.json only names the
@@ -61,10 +66,21 @@ export default defineConfig(() => {
         globals: { Buffer: true, global: true, process: true },
         protocolImports: true,
       }),
+      ...(githubPages ? [{
+        name: "bondra-pages-public-assets",
+        apply: "build" as const,
+        writeBundle({ dir }: { dir?: string }) {
+          if (!dir) throw new Error("The Pages build requires an output directory.");
+          cpSync(publicDir, dir, {
+            recursive: true,
+            filter: (source) => source !== deploymentFile,
+          });
+        },
+      }] : []),
     ],
-    base: process.env.GITHUB_PAGES ? "/bondra/" : "/",
+    base: githubPages ? "/bondra/" : "/",
     server: { port: 5173, proxy },
     preview: { port: 4173, proxy },
-    build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 4096 },
+    build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 4096, copyPublicDir: !githubPages },
   };
 });

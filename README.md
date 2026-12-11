@@ -6,7 +6,7 @@ Bondra is a prototype for fixed-term ADA certificates on Cardano. A sponsoring t
 
 ## Start here
 
-[![Watch Follow the certificate, Bondra’s 78-second film](ui/public/story/poster.png)](https://rahaman786mys.github.io/bondra/story/)
+<p><a href="https://rahaman786mys.github.io/bondra/story/"><img src="ui/public/story/poster.png" width="324" alt="Watch Follow the certificate, Bondra’s 78-second film"></a></p>
 
 | Open | What you’ll find |
 |---|---|
@@ -84,7 +84,7 @@ CARDANO_INIT_REQUIRE_DEVNET=1 just test
 
 The required test command runs Aiken checks, off-chain unit tests, a Yaci smoke test and the desk integration scenarios. On Windows, use WSL for the Yaci leg. A run that skips devnet does not reproduce the required CI run.
 
-The separate CIP-113 CLI harness exercises Settings setup, bond core setup, vault creation, deposit, coupon claim and redemption, graduation and principal redemption. The project owner ran this path on Yaci separately from the required CI suite. Run it in a disposable clone: its teardown removes `off-chain/settings.json`.
+The separate CIP-113 CLI harness exercises Settings setup, bond core setup, vault creation, deposit, coupon claim and redemption, graduation and principal redemption. It runs on an ephemeral Yaci devnet and keeps its generated deployment files in a temporary directory.
 
 ```bash
 cd devnet && bash scripts/bondra-cli-demo.sh
@@ -114,7 +114,7 @@ Transaction controls use a connected CIP-30 wallet and the same desk builders as
 |---|---|
 | Build and CI | The [CI workflow](https://github.com/rahaman786mys/bondra/actions/workflows/ci.yml) builds the project and requires the devnet leg. |
 | Aiken | 25 checks, zero errors or warnings, including note identity, opening checks, rate and term snapshots, liquidation and repayment while paused. |
-| Off-chain and devnet | Nine off-chain unit tests, one Yaci smoke test and two Yaci desk scenarios: open and repay; builder rejects new lending while paused. |
+| Off-chain and devnet | Twelve off-chain unit tests, one Yaci smoke test and two Yaci desk scenarios: open and repay; builder rejects new lending while paused. |
 | Public Preprod | The [open and repay receipts](#historical-preprod-receipts) show the desk using split pool liquidity and returning the full collateral on repayment. |
 | Bond CLI | Separate owner-reported Yaci lifecycle run; see the harness above. |
 | Web | Hosted certificate walkthrough in Simulation; local wallet-free Preprod board verified through keyless Koios. |

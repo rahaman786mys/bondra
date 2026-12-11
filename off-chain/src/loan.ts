@@ -20,7 +20,6 @@ import {
 import { slotStart } from "@contracts-library/meshjs";
 
 import {
-  decodeDeskDatum,
   deskRedeemer,
   findSettingsUtxo,
   LANGUAGE_VERSION,
@@ -28,6 +27,7 @@ import {
   loanEscrowDatumData,
   noteRedeemer,
   poolDatumData,
+  tryDecodeDeskDatum,
   type BondraProvider,
   type LoanEscrowDatum,
   type SeedUtxo,
@@ -116,9 +116,7 @@ export class LoanDesk {
   async poolUtxos(): Promise<UTxO[]> {
     const { deskAddress } = this.scripts;
     const utxos = await this.provider.fetchAddressUTxOs(deskAddress);
-    return utxos.filter(
-      (u) => u.output.plutusData !== undefined && decodeDeskDatum(u.output.plutusData) === null,
-    );
+    return utxos.filter((u) => tryDecodeDeskDatum(u.output.plutusData) === null);
   }
 
   /** Total lovelace in the pool right now. */
@@ -149,8 +147,7 @@ export class LoanDesk {
     const utxos = await this.provider.fetchAddressUTxOs(deskAddress);
     const found: { utxo: UTxO; datum: LoanEscrowDatum }[] = [];
     for (const utxo of utxos) {
-      if (utxo.output.plutusData === undefined) continue;
-      const datum = decodeDeskDatum(utxo.output.plutusData);
+      const datum = tryDecodeDeskDatum(utxo.output.plutusData);
       if (datum) found.push({ utxo, datum });
     }
     return found;

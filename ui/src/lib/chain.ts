@@ -10,12 +10,12 @@ import {
 import { createKoiosProvider } from "bondra-off-chain";
 import {
   chainTime,
-  decodeDeskDatum,
   decodeSettings,
   findSettingsUtxo,
   LoanDesk,
   LoanDeskContract,
   ProtocolSettings,
+  tryDecodeDeskDatum,
   type BondraProvider,
   type LoanEscrowDatum,
   type SettingsDeployment,
@@ -460,8 +460,8 @@ async function readDesk(connection: ProviderConnection, address: string): Promis
   let pool = 0n;
   const escrows: LiveSnapshot["escrows"] = [];
   for (const utxo of utxos) {
-    if (!utxo.datum) continue;
-    const datum = decodeDeskDatum(utxo.datum);
+    const datum = tryDecodeDeskDatum(utxo.datum);
+    if (datum === undefined) continue;
     if (datum === null) pool += utxo.lovelace;
     else escrows.push({ utxo: { txHash: utxo.txHash, outputIndex: utxo.outputIndex }, datum });
   }

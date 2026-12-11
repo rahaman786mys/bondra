@@ -60,14 +60,13 @@ repeats the real transaction flow on a running node.
   resells notes cannot assume they came from `loan_note`. A production design
   would pin one series-wide policy (pool datum or derivation check) instead of
   a per-loan policy.
-- **Strict datum decoding is roadmap.** `desk_datum_of` treats any constructor-0
-  datum as `PoolDatum` without checking its fields. A malformed `Constr 0 [..]`
-  output would be counted as pool value by the accounting helpers yet is
-  unspendable (the typed datum fails to decode on spend), and a malformed
-  constructor-1 datum aborts a transaction that includes it. No fund path was
-  found: every pool movement is still paid for by inputs, and unspendable
-  UTxOs only lock their creator's own ADA. A production release should reject
-  non-empty constructor-0 fields and non-8-field constructor-1 datums.
+- **On-chain datum decoding remains permissive.** Off-chain desk scans skip
+  missing or invalid inline datums individually. The deployed `desk_datum_of`
+  still treats constructor 0 as `PoolDatum` without checking its fields. Its
+  accounting can therefore count malformed outputs that the spend validator
+  cannot consume. Malformed constructor-1 datums can abort validation when
+  scanned. A production validator should enforce both constructors' exact
+  field shapes on chain.
 - **No external audit:** the tests prove the listed invariants, not the absence
   of all bugs.
 

@@ -31,13 +31,13 @@ loan escrows:
    and mints a one-shot **loan note** in the same transaction. The escrow datum
    names the note's policy **and** asset name, so the position is identified by
    `(note_policy, token_name)` and the note can never be substituted.
-2. Anyone (typically the borrower) may **repay**: spend the escrow and the pool
-   together, burn the note, pay `principal + interest` into the pool, and get
-   the full collateral back.
-3. After the loan deadline, anyone may **liquidate**: burn the note, recover
-   `principal + interest` **from the collateral**, and return only the remainder
-   to the borrower. The desk is ADA-only, so collateral is never seized beyond
-   the debt.
+2. **Repay** requires the borrower's signature and burns the exact loan note.
+   It spends the escrow and the pool together, pays `principal + interest`
+   into the pool, and returns the full collateral to the borrower.
+3. After the loan deadline, **liquidate** burns the exact loan note without
+   requiring the borrower's signature. It recovers `principal + interest`
+   **from the collateral** and returns only the remainder to the borrower.
+   The desk is ADA-only, so collateral is never seized beyond the debt.
 
 All loan-desk value movement is gated by the contracts-library **Settings**
 instance (`pause_protocol` gates new risk only) and by deterministic parameters

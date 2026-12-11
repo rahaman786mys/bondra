@@ -212,15 +212,6 @@ type PlutusJson = {
 };
 
 /**
- * A Plutus constructor index, or null for any other value. Every JS object
- * inherits a `constructor` property, so check its type, not its presence.
- */
-function constrIndex(value: PlutusJson | undefined): number | null {
-  const index = value?.constructor;
-  return typeof index === "number" || typeof index === "bigint" ? Number(index) : null;
-}
-
-/**
  * Decode a desk inline datum (CBOR hex) from a UTxO at the desk address.
  * Returns null for pool UTxOs, the escrow fields for escrows, and throws on
  * any other shape so callers never silently misread a loan.
@@ -228,12 +219,13 @@ function constrIndex(value: PlutusJson | undefined): number | null {
 export function decodeDeskDatum(
   plutusData: string,
 ): LoanEscrowDatum | null {
-  const json = deserializeDatum<PlutusJson>(plutusData);
-  const ctor = constrIndex(json);
-  if (ctor === 0) return null; // PoolDatum
-  if (ctor !== 1) throw new Error("UTxO datum is not a DeskDatum");
+  const { constructor: ctor, fields } = deserializeDatum<PlutusJson>(plutusData);
+  if ((ctor === 0 || ctor === 0n) && fields?.length === 0) return null;
+  if ((ctor !== 1 && ctor !== 1n) || fields?.length !== 8) {
+    throw new Error("UTxO datum is not a DeskDatum");
+  }
   const [borrower, tokenName, notePolicy, principal, collateral, openedAt, rateBps, termSteps] =
-    json.fields ?? [];
+    fields;
   if (
     borrower?.bytes === undefined ||
     tokenName?.bytes === undefined ||
@@ -246,16 +238,32 @@ export function decodeDeskDatum(
   ) {
     throw new Error("LoanEscrowDatum has an unexpected shape");
   }
+  const time = Number(openedAt.int);
+  const rate = Number(rateBps.int);
+  const term = Number(termSteps.int);
+  if (!Number.isSafeInteger(time) || !Number.isSafeInteger(rate) || !Number.isSafeInteger(term)) {
+    throw new Error("LoanEscrowDatum has a time, rate or term outside the safe integer range");
+  }
   return {
     borrower: borrower.bytes,
     tokenName: tokenName.bytes,
     notePolicy: notePolicy.bytes,
     principal: BigInt(principal.int),
     collateral: BigInt(collateral.int),
-    openedAt: Number(openedAt.int),
-    rateBps: Number(rateBps.int),
-    termSteps: Number(termSteps.int),
+    openedAt: time,
+    rateBps: rate,
+    termSteps: term,
   };
+}
+
+/** Desk scans skip missing or invalid datums (`undefined`); `null` means a valid pool datum. */
+export function tryDecodeDeskDatum(plutusData: string | null | undefined): LoanEscrowDatum | null | undefined {
+  if (!plutusData) return undefined;
+  try {
+    return decodeDeskDatum(plutusData);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
