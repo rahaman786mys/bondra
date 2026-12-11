@@ -90,6 +90,21 @@ export default function App() {
   const activeLive = preprodReady ? live : null;
   const paused = preprodReady ? live!.snapshot!.settings.paused : d.params.paused;
 
+  // If a Preprod session exists but its first read was discarded by a mode
+  // switch, read once as soon as Preprod is selected again.
+  useEffect(() => {
+    if (
+      mode === "live" &&
+      live !== null &&
+      live.snapshot === null &&
+      !liveState.connecting &&
+      !liveState.error
+    ) {
+      void liveState.refresh();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, live?.session, live?.snapshot, liveState.connecting, liveState.error]);
+
   return (
     <div className="shell">
       <Backdrop />
