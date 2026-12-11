@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import { applyParamsToScript, resolveScriptHash } from "@meshsdk/core";
@@ -30,6 +30,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
   const simPending = !liveMode && live === null ? demoState.pending : null;
   const [stamp, setStamp] = useState(0);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const [form, setForm] = useState({
     interestBpsPerStep: demoState.params.interestBpsPerStep,
@@ -73,7 +74,8 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
   };
 
   const propose = async (paused: boolean) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     if (liveMode) {
       setTx({ title: "Propose Settings update", stage: "building", simulated: false });
@@ -109,17 +111,20 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
           simulated: false,
         });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
       return;
     }
     demo.proposeParams({ paused, ...form });
     setTx({ title: "Propose (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" });
+    busyRef.current = false;
     setBusy(false);
   };
 
   const apply = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     if (liveMode) {
       setTx({ title: "Apply Settings update", stage: "building", simulated: false });
@@ -153,6 +158,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
       } catch (e) {
         setTx({ title: "Apply failed", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false });
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
       return;
@@ -162,6 +168,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
     setTx(res.ok
       ? { title: "Apply (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" }
       : { title: "Apply", stage: "error", error: res.error, simulated: true });
+    busyRef.current = false;
     setBusy(false);
   };
 
