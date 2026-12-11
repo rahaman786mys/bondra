@@ -6,9 +6,12 @@ Bondra is a prototype for fixed-term ADA certificates on Cardano. A sponsoring t
 
 ## Start here
 
+[![Watch Follow the certificate, Bondra’s 78-second film](ui/public/story/poster.png)](https://rahaman786mys.github.io/bondra/story/)
+
 | Open | What you’ll find |
 |---|---|
 | **[Hosted Simulation](https://rahaman786mys.github.io/bondra/)** | Issue a certificate with simulated ADA, redeem a coupon and transfer the remaining claims. |
+| [Follow the certificate](https://rahaman786mys.github.io/bondra/story/) | A 78-second narrated film with synced captions and a transcript. |
 | [Pitch deck](docs/pitch.pdf) | Treasury-funded coupons, sponsor pricing and the paid pilot. |
 | [Demo walkthrough](DEMO.md) | The 60-second certificate walkthrough and extended loan desk demo. |
 | [Historical Preprod receipts](#historical-preprod-receipts) | Separate loan desk transactions: [open](https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624) and [repay](https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee). |
