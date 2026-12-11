@@ -32,9 +32,8 @@ function SimulationOverview({ go, demoState }: { go: (t: Tab) => void; demoState
 
   return (
     <>
-      {/* ————— hero ————— */}
-      <section className="hero" style={{ marginBottom: 34 }}>
-        <div style={{ position: "relative" }}>
+      <section className="hero">
+        <div className="hero-intro">
           <div className="kicker">Bondra · fixed-term credit on Cardano</div>
           <motion.h1
             className="display"
@@ -46,9 +45,8 @@ function SimulationOverview({ go, demoState }: { go: (t: Tab) => void; demoState
             <br />
             changes hands.
           </motion.h1>
-          <Flouroosh width={220} />
+          <Flouroosh />
 
-          {/* the offer, before the ornament: terms + one action */}
           <motion.div
             className="offer"
             initial={reduce ? false : { opacity: 0, y: 14 }}
@@ -57,61 +55,25 @@ function SimulationOverview({ go, demoState }: { go: (t: Tab) => void; demoState
           >
             <div className="offer-copy">
               <div className="mini-label">One certificate</div>
-              <div className="offer-terms">
+              <p className="offer-terms">
                 {(UNIT_PRINCIPAL / 1e6).toFixed(0)} ADA principal · four {(COUPON_PER_STEP / 1e6).toFixed(2)} ADA coupons
-              </div>
-              <div className="faint tiny">
-                Coupons prefunded by the sponsor · the certificate is transferable at any step
-              </div>
+              </p>
+              <p className="offer-description">
+                Its unclaimed coupons and principal claim follow it. The treasury funds coupons upfront.
+              </p>
             </div>
-            <button className="btn primary offer-cta" onClick={() => go("deposit")}>
+            <button className="btn cobalt offer-cta" onClick={() => go("deposit")}>
               Issue a demo bond
             </button>
           </motion.div>
-
-          <motion.p
-            className="lede"
-            initial={reduce ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.25, duration: 0.6 }}
-          >
-            Its unclaimed coupons and principal claim follow it. The treasury funds coupons upfront.
-          </motion.p>
-          <div className="sheet thin" style={{ marginTop: 20, display: "flex", gap: 18, flexWrap: "wrap" }}>
-            {[
-              ["1", "Lock 100 ADA", "mint a bearer certificate at step 0"],
-              ["2", "Claim & tear coupons", "2.50 ADA per step, burn to be paid"],
-              ["3", "Transfer or graduate", "Unclaimed coupons and principal follow the certificate."],
-            ].map(([n, t, b]) => (
-              <div key={n} style={{ display: "flex", gap: 9, alignItems: "baseline" }}>
-                <span className="serif" style={{ fontSize: 18, color: "var(--verm)" }}>{n}</span>
-                <div>
-                  <div style={{ fontSize: 12 }}>{t}</div>
-                  <div className="faint tiny">{b}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="row wrap" style={{ marginTop: 18 }}>
-            <button className="btn ghost" onClick={() => go("loans")}>
-              Open the loan docket
-            </button>
-            <span className="faint tiny">A separate product: ADA against overcollateralised escrows.</span>
-          </div>
         </div>
 
         {/* specimen certificate */}
         <div className="hero-aside">
-          <Guilloche
-            size={360}
-            className="guilloche"
-            style={{ right: -90, top: -70, position: "absolute", zIndex: 0 }}
-            opacity={0.16}
-            spin
-          />
+          <Guilloche size={340} opacity={0.16} />
           <motion.div
-            initial={reduce ? false : { opacity: 0, x: 26, rotate: 1.5 }}
-            animate={{ opacity: 1, x: 0, rotate: 0 }}
+            initial={reduce ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2, duration: 0.65, ease: [0.22, 0.7, 0.2, 1] }}
             style={{ position: "relative", zIndex: 1 }}
           >
@@ -166,6 +128,29 @@ function SimulationOverview({ go, demoState }: { go: (t: Tab) => void; demoState
               <div className="docket-row"><span>Status</span><b className={paused ? "verm" : "green"}>{paused ? "PAUSED" : "OPEN"}</b></div>
             </div>
           </motion.div>
+        </div>
+
+        <div className="hero-guide">
+          <ol className="sheet hero-steps">
+            <li>
+              <strong>Lock 100 ADA</strong>
+              <span>Mint a bearer certificate at step 0.</span>
+            </li>
+            <li>
+              <strong>Claim &amp; redeem</strong>
+              <span>Collect 2.50 ADA for each coupon.</span>
+            </li>
+            <li>
+              <strong>Transfer or graduate</strong>
+              <span>Unclaimed coupons and principal follow the certificate.</span>
+            </li>
+          </ol>
+          <div className="row wrap" style={{ marginTop: 14 }}>
+            <button className="btn ghost" onClick={() => go("loans")}>
+              Open the loan docket
+            </button>
+            <span className="dim small">A separate product: ADA against overcollateralised escrows.</span>
+          </div>
         </div>
       </section>
 

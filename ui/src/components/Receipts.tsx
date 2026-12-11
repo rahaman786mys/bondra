@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useDialog } from "../lib/dialog.js";
+import { useStill } from "./Ink.js";
 
 /**
  * The two real preprod transactions behind the loan desk. Static on purpose:
@@ -16,44 +17,52 @@ const tx = (hash: string) => `https://preprod.cardanoscan.io/transaction/${hash}
 
 export function Receipts({ onClose }: { onClose: () => void }) {
   const modalRef = useDialog(onClose);
+  const still = useStill();
   return createPortal(
     <div className="overlay" onClick={onClose}>
       <motion.div
         ref={modalRef}
-        className="modal"
+        className="modal receipts-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="receipts-title"
-        style={{ width: "min(660px, 94vw)" }}
-        initial={{ opacity: 0, y: 18 }}
+        aria-describedby="receipts-summary"
+        initial={still ? false : { opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
         <h3 id="receipts-title">Preprod receipts</h3>
-        <div className="dim small" style={{ marginBottom: 14 }}>
-          <b>Loan desk · Cardano preprod.</b> Real transactions, not a simulation. The certificate
-          walkthrough in this app is a <b>Simulation</b>.
+        <p id="receipts-summary" className="receipts-intro">
+          Historical loan desk transactions on Cardano Preprod. The certificate walkthrough in this app is a <b>Simulation</b>.
+        </p>
+
+        <div className="receipt-pair">
+          <article className="sheet thin flat receipt">
+            <h4 className="sheet-title">Open loan</h4>
+            <p className="receipt-amount">50 ADA <span>borrowed</span></p>
+            <p className="dim small">150 ADA collateral locked.</p>
+            <a className="receipt-link" href={tx(OPEN_TX)} target="_blank" rel="noreferrer">
+              View open transaction <span aria-hidden="true">↗</span>
+            </a>
+            <span className="hash">{OPEN_TX}</span>
+          </article>
+          <article className="sheet thin flat receipt">
+            <h4 className="sheet-title">Repay</h4>
+            <p className="receipt-amount">50 ADA <span>principal repaid</span></p>
+            <p className="dim small">Zero interest. All 150 ADA collateral returned.</p>
+            <a className="receipt-link" href={tx(REPAY_TX)} target="_blank" rel="noreferrer">
+              View repay transaction <span aria-hidden="true">↗</span>
+            </a>
+            <span className="hash">{REPAY_TX}</span>
+          </article>
         </div>
 
-        <div className="sheet thin" style={{ marginBottom: 12 }}>
-          <div className="mini-label">Open loan · 150 ADA collateral / 50 ADA borrowed</div>
-          <a className="hash cobalt small" href={tx(OPEN_TX)} target="_blank" rel="noreferrer">
-            {OPEN_TX} ↗
-          </a>
-        </div>
-        <div className="sheet thin" style={{ marginBottom: 12 }}>
-          <div className="mini-label">Repay · 50 ADA principal · zero interest</div>
-          <a className="hash cobalt small" href={tx(REPAY_TX)} target="_blank" rel="noreferrer">
-            {REPAY_TX} ↗
-          </a>
-        </div>
-
-        <table className="ledger" style={{ marginBottom: 10 }}>
+        <table className="ledger receipts-details">
           <tbody>
-            <tr><td className="dim">Network</td><td className="num">preprod</td></tr>
-            <tr><td className="dim">Settings policy</td><td className="num" style={{ fontSize: 10 }}>{SETTINGS_POLICY}</td></tr>
-            <tr><td className="dim">Loan desk</td><td className="num" style={{ fontSize: 10 }}>{DESK_ADDRESS}</td></tr>
-            <tr><td className="dim">Certificate walkthrough</td><td className="num">simulation</td></tr>
+            <tr><th scope="row">Network</th><td className="num">Preprod</td></tr>
+            <tr><th scope="row">Settings policy</th><td className="hash">{SETTINGS_POLICY}</td></tr>
+            <tr><th scope="row">Loan desk</th><td className="hash">{DESK_ADDRESS}</td></tr>
+            <tr><th scope="row">Certificate walkthrough</th><td className="num">Simulation</td></tr>
           </tbody>
         </table>
 

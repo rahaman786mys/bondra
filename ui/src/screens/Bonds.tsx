@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import type { DemoState, DemoBond } from "../lib/demo.js";
-import { BOND_STEPS, COUPON_PER_STEP, demo, dueStep, maturityOf, useNow } from "../lib/demo.js";
+import { BOND_STEPS, demo, dueStep, maturityOf, useNow } from "../lib/demo.js";
 import { ada, countdown, dateTime } from "../lib/format.js";
 import { Reveal, Seal, Stamp } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
@@ -221,6 +221,7 @@ function BondSheet({
   const maturity = maturityOf(bond, stepMs);
   const matured = t >= maturity;
   const heldValue = bond.held.reduce((a, c) => a + c.amount, 0);
+  const unclaimedValue = bond.coupons.slice(bond.claimed).reduce((total, amount) => total + amount, 0);
   const nextDue = bond.claimed < BOND_STEPS && !bond.graduated ? bond.startedAt + (bond.claimed + 1) * stepMs : null;
   const status = bond.graduated ? "matured" : matured ? "at maturity" : "accruing";
 
@@ -244,6 +245,23 @@ function BondSheet({
           </div>
         </div>
 
+        {!bond.graduated ? (
+          <dl className="bond-claims">
+            <div className="bond-claims-total">
+              <dt>Remaining certificate claims</dt>
+              <dd>{ada(unclaimedValue + bond.principal)} ADA</dd>
+            </div>
+            <div>
+              <dt>Unclaimed coupons</dt>
+              <dd>{ada(unclaimedValue)} ADA</dd>
+            </div>
+            <div>
+              <dt>Principal claim</dt>
+              <dd>{ada(bond.principal)} ADA</dd>
+            </div>
+          </dl>
+        ) : null}
+
         <div className="row" style={{ gap: 12, marginBottom: 6 }}>
           <div className="meter" style={{ flex: 1 }}>
             <motion.i
@@ -256,7 +274,7 @@ function BondSheet({
         </div>
 
         <div className="coupon-list" style={{ marginTop: 8 }}>
-          {Array.from({ length: BOND_STEPS }).map((_, i) => {
+          {bond.coupons.map((amount, i) => {
             const step = i + 1;
             const at = bond.startedAt + step * stepMs;
             const claimed = step <= bond.claimed;
@@ -277,7 +295,7 @@ function BondSheet({
                 </div>
                 <div className="coupon-body">
                   <div className="t">
-                    Coupon <b>+{ada(COUPON_PER_STEP)} ADA</b>
+                    Coupon <b>+{ada(amount)} ADA</b>
                   </div>
                   <div className="m">
                     {claimed
