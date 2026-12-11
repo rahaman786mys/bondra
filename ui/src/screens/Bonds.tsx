@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import type { DemoState, DemoBond } from "../lib/demo.js";
@@ -6,44 +6,56 @@ import { BOND_STEPS, COUPON_PER_STEP, demo, dueStep, maturityOf, useNow } from "
 import { ada, countdown, dateTime } from "../lib/format.js";
 import { Reveal, Seal, Stamp } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
-import type { LiveCtx, Tab } from "../App.js";
+import type { Tab } from "../App.js";
+import { focusHeading } from "../lib/dialog.js";
 
 export default function Bonds({
-  live,
   demoState,
   go,
 }: {
-  live: LiveCtx | null;
   demoState: DemoState;
   go: (t: Tab) => void;
 }) {
   const t = useNow();
-  const liveMode = live !== null && live.snapshot !== null;
-  const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; error?: string; simulated?: boolean } | null>(null);
+  const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; error?: string } | null>(null);
   const [stamp, setStamp] = useState(0);
 
-  // Preprod in this build reads the loan desk only. Never show simulated
-  // certificates in Preprod mode; the empty state says bond reads are pending.
-  const source = liveMode ? [] : demoState.bonds;
+  const source = demoState.bonds;
   const mine = source
     .filter((b) => b.holder === demoState.persona && !b.principalRedeemed)
     .sort((a, b) => b.startedAt - a.startedAt);
   const others = source.filter((b) => b.holder !== demoState.persona);
   const [justTransferred, setJustTransferred] = useState<string | null>(null);
+  const pageHead = useRef<HTMLDivElement>(null);
+  const focusBuyer = useRef(false);
+
+  const viewBuyer = () => {
+    focusBuyer.current = true;
+    demo.setPersona("buyer");
+    setJustTransferred(null);
+    setTx(null);
+  };
+
+  useLayoutEffect(() => {
+    if (demoState.persona === "buyer" && focusBuyer.current) {
+      focusBuyer.current = false;
+      focusHeading(pageHead.current);
+    }
+  }, [demoState.persona]);
 
   const run = (title: string, fn: () => { ok: boolean; error?: string }, onSuccess?: () => void) => {
-    setTx({ title, stage: "building", simulated: true });
+    setTx({ title, stage: "building" });
     setTimeout(() => {
       const res = fn();
       if (res.ok) setStamp((s) => s + 1);
-      setTx(res.ok ? { title, stage: "success", simulated: true } : { title, stage: "error", error: res.error, simulated: true });
+      setTx(res.ok ? { title, stage: "success" } : { title, stage: "error", error: res.error });
       if (res.ok) onSuccess?.();
     }, 520);
   };
 
   return (
     <>
-      <div className="page-head">
+      <div className="page-head" ref={pageHead}>
         <div className="kicker">Chapter III · portfolio</div>
         <h1 className="display" style={{ fontSize: "clamp(34px,4vw,52px)" }}>
           Your <em>certificates</em>.
@@ -61,10 +73,7 @@ export default function Bonds({
           <button
             className="btn primary small"
             style={{ marginLeft: 10 }}
-            onClick={() => {
-              demo.setPersona("buyer");
-              setJustTransferred(null);
-            }}
+            onClick={viewBuyer}
           >
             View as Buyer
           </button>
@@ -77,9 +86,7 @@ export default function Bonds({
             <div className="empty">
               <div className="empty-title">No certificates in your name</div>
               <div className="dim" style={{ maxWidth: 440, margin: "0 auto" }}>
-                {liveMode
-                  ? "Certificates held by this deployment appear here once live bond reads are enabled."
-                  : "Issue the first BOND-4 and the coupon clock starts."}
+                Issue the first BOND-4 and the coupon clock starts.
               </div>
               <button className="btn primary" style={{ marginTop: 20 }} onClick={() => go("deposit")}>
                 Issue a bond
@@ -160,7 +167,7 @@ export default function Bonds({
 
       {tx ? (
         <TxModal
-          title={tx.simulated ? `${tx.title} (simulated)` : tx.title}
+          title={`${tx.title} (simulated)`}
           state={tx.stage}
           error={tx.error}
           statusText="Recorded in Simulation"
@@ -174,11 +181,7 @@ export default function Bonds({
             tx.stage === "success" && tx.title === "Transfer certificate" && demoState.persona === "you"
               ? {
                   label: "View as Buyer",
-                  onClick: () => {
-                    setTx(null);
-                    demo.setPersona("buyer");
-                    setJustTransferred(null);
-                  },
+                  onClick: viewBuyer,
                 }
               : undefined
           }
@@ -354,19 +357,24 @@ function BondSheet({
   );
 }
 
+function hitsDropZone(zone: HTMLDivElement | null, point: { x: number; y: number }, margin: number) {
+  if (!zone) return false;
+  const rect = zone.getBoundingClientRect();
+  // Motion reports page coordinates; the drop zone rectangle is viewport-relative.
+  const x = point.x - window.scrollX;
+  const y = point.y - window.scrollY;
+  return x > rect.left - margin && x < rect.right + margin &&
+    y > rect.top - margin && y < rect.bottom + margin;
+}
+
 /** Tear a held coupon off the certificate and drag it into the vault. */
 function TearTray({ bond, onBurn }: { bond: DemoBond; onBurn: (step: number) => void }) {
   const reduce = useStill();
   const zoneRef = useRef<HTMLDivElement>(null);
+  const draggedStep = useRef<number | null>(null);
   const [over, setOver] = useState(false);
 
   if (bond.held.length === 0) return null;
-
-  const hits = (p: { x: number; y: number }) => {
-    const r = zoneRef.current?.getBoundingClientRect();
-    if (!r) return false;
-    return p.x > r.left - 18 && p.x < r.right + 18 && p.y > r.top - 18 && p.y < r.bottom + 18;
-  };
 
   return (
     <div className="tear-tray">
@@ -385,13 +393,19 @@ function TearTray({ bond, onBurn }: { bond: DemoBond; onBurn: (step: number) => 
                 whileDrag={{ scale: 1.06, rotate: -5, zIndex: 5 }}
                 initial={false}
                 exit={reduce ? { opacity: 0 } : { opacity: 0, rotate: 14, y: 18, scale: 0.8 }}
-                onDrag={(_, info) => setOver(hits(info.point))}
-                onDragEnd={(_, info) => {
-                  const hit = hits(info.point);
-                  setOver(false);
-                  if (hit) onBurn(h.step);
+                onPointerDown={(event) => {
+                  if (event.isPrimary) draggedStep.current = null;
                 }}
-                onClick={() => onBurn(h.step)}
+                onDragStart={() => { draggedStep.current = h.step; }}
+                onDrag={(_, info) => setOver(hitsDropZone(zoneRef.current, info.point, 18))}
+                onDragEnd={(event, info) => {
+                  setOver(false);
+                  if (event.type === "pointerup" && hitsDropZone(zoneRef.current, info.point, 18)) onBurn(h.step);
+                }}
+                onClick={(event) => {
+                  // Releasing a dragged stub can also click it, even outside the vault.
+                  if (event.detail === 0 || draggedStep.current !== h.step) onBurn(h.step);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
@@ -455,7 +469,7 @@ function TransferPanel({
             <div className="sheet flat" style={{ marginTop: 12, background: "var(--sheet-2)" }}>
               <div className="mini-label">transfer certificate</div>
               <div className="dim small" style={{ marginTop: 4, marginBottom: 14 }}>
-                Sign the transfer to hand over the certificate, or drag it to the buyer's docket.
+                Sign the transfer to hand over the certificate, or drag it to the buyer’s docket.
                 Unclaimed coupons and the principal claim follow it.
               </div>
               <div className="row" style={{ alignItems: "stretch", gap: 16, flexWrap: "wrap" }}>
@@ -464,16 +478,10 @@ function TransferPanel({
                   dragSnapToOrigin
                   dragElastic={0.18}
                   whileDrag={{ scale: 1.04, rotate: -3, zIndex: 5 }}
-                  onDrag={(_, info) => {
-                    const r = zoneRef.current?.getBoundingClientRect();
-                    if (!r) return;
-                    setOver(info.point.x > r.left - 20 && info.point.x < r.right + 20 && info.point.y > r.top - 20 && info.point.y < r.bottom + 20);
-                  }}
+                  onDrag={(_, info) => setOver(hitsDropZone(zoneRef.current, info.point, 20))}
                   onDragEnd={(_, info) => {
-                    const r = zoneRef.current?.getBoundingClientRect();
-                    const hit = r && info.point.x > r.left - 20 && info.point.x < r.right + 20 && info.point.y > r.top - 20 && info.point.y < r.bottom + 20;
                     setOver(false);
-                    if (hit) onTransfer();
+                    if (hitsDropZone(zoneRef.current, info.point, 20)) onTransfer();
                   }}
                   style={{
                     width: 168,

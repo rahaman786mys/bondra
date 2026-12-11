@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import { applyParamsToScript, resolveScriptHash } from "@meshsdk/core";
-import { getBundledValidators } from "bondra-off-chain";
-import type { LiveCtx } from "../App.js";
+import { getBundledValidators, sameSettingsValue } from "bondra-off-chain";
+import { useLiveTransaction, type LiveCtx } from "../lib/live.js";
 import { demo, useNow, type DemoState } from "../lib/demo.js";
 import { countdown, explorerBaseFor, pct } from "../lib/format.js";
 import { AnimatedNumber, Guilloche, Reveal, Stamp } from "../components/Ink.js";
-import { TxModal } from "../components/Bits.js";
+import { TxModal, type TxStage } from "../components/Bits.js";
 
 const DESK_HASH = (() => {
   try {
@@ -21,155 +21,71 @@ const DESK_HASH = (() => {
 
 export default function Governance({ live, demoState }: { live: LiveCtx | null; demoState: DemoState }) {
   const t = useNow();
-  const reduce = useStill();
-  const liveMode = live !== null && live.snapshot !== null;
-  const readState =
-    live !== null && live.snapshot === null ? (live.error ? "error" : "reading") : "ok";
-  const params = liveMode ? live!.snapshot!.settings : demoState.params;
-  const chainPending = liveMode ? live!.snapshot!.settings.pending : null;
-  const simPending = !liveMode && live === null ? demoState.pending : null;
+  const liveMode = live !== null;
+  const params = live?.snapshot.settings ?? demoState.params;
+  const chainPending = live?.snapshot.settings.pending;
+  const chainNow = live?.snapshot.chainNow ?? null;
+  const applyWait = chainPending && chainNow !== null ? chainPending.applyAfter - chainNow : null;
+  const simPending = liveMode ? null : demoState.pending;
   const [stamp, setStamp] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  // App keys this screen by wallet session. Normal refreshes preserve the draft.
+  const [form, setForm] = useState(() => ({
+    interestBpsPerStep: params.interestBpsPerStep,
+    maxLtvBps: params.maxLtvBps,
+    loanTermSteps: params.loanTermSteps,
+  }));
+  const [simTx, setSimTx] = useState<{ title: string; stage: TxStage; error?: string } | null>(null);
+  const transaction = useLiveTransaction(live);
+  const tx = liveMode ? transaction.tx : simTx;
+  const disabled = transaction.disabled || Boolean(live && live.snapshot.keyHash !== live.deployment.settings.authKeyHash);
 
-  const [form, setForm] = useState({
-    interestBpsPerStep: demoState.params.interestBpsPerStep,
-    maxLtvBps: demoState.params.maxLtvBps,
-    loanTermSteps: demoState.params.loanTermSteps,
-  });
-  const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; hash?: string; error?: string; simulated?: boolean; statusText?: string } | null>(null);
-
-  // Seed from the first successful Preprod read (or reset when leaving
-  // Preprod). Ordinary refreshes keep the user's edits.
-  useEffect(() => {
-    if (liveMode) {
-      const s = live!.snapshot!.settings;
-      setForm({
-        interestBpsPerStep: s.interestBpsPerStep,
-        maxLtvBps: s.maxLtvBps,
-        loanTermSteps: s.loanTermSteps,
-      });
-    } else if (live === null) {
-      setForm({
-        interestBpsPerStep: demoState.params.interestBpsPerStep,
-        maxLtvBps: demoState.params.maxLtvBps,
-        loanTermSteps: demoState.params.loanTermSteps,
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMode, live?.session]);
-
-  const waitInclusion = async (hash: string, timeoutMs = 20_000): Promise<boolean> => {
-    const end = Date.now() + timeoutMs;
-    while (Date.now() < end) {
-      try {
-        const utxos = await live!.session.provider.fetchUTxOs(hash);
-        if (utxos.length > 0) return true;
-      } catch {
-        /* not indexed yet */
-      }
-      await new Promise((r) => setTimeout(r, 2_000));
-    }
-    return false;
-  };
-
-  const propose = async (paused: boolean) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    if (liveMode) {
-      setTx({ title: "Propose Settings update", stage: "building", simulated: false });
-      try {
-        const proposal = await live!.session.settings.proposeSettings({ paused, ...form });
-        const hash = await live!.session.submit(proposal.built);
-        setTx({
-          title: "Proposal submitted",
-          stage: "success",
+  const propose = (togglePause = false) => {
+    const paused = togglePause ? !params.paused : params.paused;
+    if (live) {
+      if (disabled) return;
+      void transaction.run("Propose Settings update", async (canSubmit) => {
+        const proposal = togglePause
+          ? await live.session.settings.proposePaused(paused)
+          : await live.session.settings.proposeSettings({ ...form, paused });
+        const hash = await live.session.submit(proposal.built, canSubmit);
+        return {
           hash,
-          simulated: false,
-          statusText: "Proposal submitted · awaiting inclusion",
-        });
-        const included = await waitInclusion(hash);
-        if (included) {
-          const state = await live!.session.settings.read();
-          await live!.refresh();
-          setTx({
-            title: "Proposal included",
-            stage: "success",
-            hash,
-            simulated: false,
-            statusText: state.pending
-              ? "Proposal included · pending apply"
-              : "Proposal included · applied on chain",
-          });
-        }
-      } catch (e) {
-        setTx({
-          title: "Proposal failed",
-          stage: "error",
-          error: e instanceof Error ? e.message : String(e),
-          simulated: false,
-        });
-      } finally {
-        busyRef.current = false;
-        setBusy(false);
-      }
+          readback: ({ settings, settingsTxHash }) => {
+            const pending = settings.pending;
+            if (settingsTxHash === hash && pending?.applyAfter === proposal.applyAfter && sameSettingsValue(pending, proposal.value)) {
+              return "Proposal included · pending apply";
+            }
+          },
+        };
+      }, "Proposal submitted · awaiting inclusion");
       return;
     }
-    demo.proposeParams({ paused, ...form });
-    setTx({ title: "Propose (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" });
-    busyRef.current = false;
-    setBusy(false);
+    demo.proposeParams({ ...(togglePause ? demoState.params : form), paused });
+    setSimTx({ title: "Propose (simulated)", stage: "success" });
   };
 
-  const apply = async () => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    if (liveMode) {
-      setTx({ title: "Apply Settings update", stage: "building", simulated: false });
-      try {
-        const applied = await live!.session.settings.apply();
-        const hash = await live!.session.submit(applied);
-        setTx({
-          title: "Apply submitted",
-          stage: "success",
+  const apply = () => {
+    if (live) {
+      if (disabled || !chainPending || applyWait === null || applyWait > 0) return;
+      void transaction.run("Apply Settings update", async (canSubmit) => {
+        const built = await live.session.settings.apply(undefined, chainPending);
+        const hash = await live.session.submit(built, canSubmit);
+        return {
           hash,
-          simulated: false,
-          statusText: "Apply submitted · awaiting inclusion",
-        });
-        const included = await waitInclusion(hash);
-        if (included) {
-          // A submitted hash is not enough: require a fresh read with no
-          // pending proposal before claiming the Settings were applied.
-          const state = await live!.session.settings.read();
-          await live!.refresh();
-          if (!state.pending) {
-            setStamp((s) => s + 1);
-            setTx({
-              title: "Settings applied",
-              stage: "success",
-              hash,
-              simulated: false,
-              statusText: "Settings applied on Preprod",
-            });
-          }
-        }
-      } catch (e) {
-        setTx({ title: "Apply failed", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false });
-      } finally {
-        busyRef.current = false;
-        setBusy(false);
-      }
+          readback: ({ settings, settingsTxHash }) => {
+            if (settingsTxHash === hash && !settings.pending && sameSettingsValue(settings, chainPending)) {
+              return live.deployment.network === "preprod" ? "Settings applied on Preprod" : "Settings applied on chain";
+            }
+          },
+        };
+      }, "Apply submitted · awaiting inclusion");
       return;
     }
     const res = demo.applyParams();
     if (res.ok) setStamp((s) => s + 1);
-    setTx(res.ok
-      ? { title: "Apply (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" }
-      : { title: "Apply", stage: "error", error: res.error, simulated: true });
-    busyRef.current = false;
-    setBusy(false);
+    setSimTx(res.ok
+      ? { title: "Apply (simulated)", stage: "success" }
+      : { title: "Apply", stage: "error", error: res.error });
   };
 
   return (
@@ -182,7 +98,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
         <p className="lede">
           The desk reads its rules from a ContractsLibrary Settings reference. One authorized key
           controls updates through two transactions: propose and apply.
-          {liveMode ? " This Preprod instance has a configured delay of zero." : ""}
+          {live?.deployment.settings.applyDelay === 0 ? " This Preprod instance has a configured delay of zero." : ""}
         </p>
       </div>
 
@@ -243,16 +159,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
               <span className="mini-label">{liveMode ? "Preprod" : "Simulation"}</span>
             </div>
 
-            {readState === "reading" ? (
-              <div className="empty" style={{ padding: "26px 10px" }}>
-                <div className="serif" style={{ fontSize: 22 }}>Reading Preprod Settings…</div>
-              </div>
-            ) : readState === "error" ? (
-              <div className="empty" style={{ padding: "26px 10px" }}>
-                <div className="serif" style={{ fontSize: 22 }}>Preprod Settings unavailable.</div>
-                <div className="dim small" style={{ marginTop: 6 }}>{live?.error}</div>
-              </div>
-            ) : liveMode && chainPending ? (
+            {chainPending ? (
               <div style={{ flex: 1, minWidth: 180 }}>
                 <div className="dim small" style={{ marginBottom: 8 }}>
                   Applies after {new Date(chainPending.applyAfter).toISOString()}
@@ -268,10 +175,10 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
                 <button
                   className="btn primary block"
                   style={{ marginTop: 12 }}
-                  disabled={busy || t < chainPending.applyAfter}
-                  onClick={() => void apply()}
+                  disabled={disabled || applyWait === null || applyWait > 0}
+                  onClick={apply}
                 >
-                  {t < chainPending.applyAfter ? `Apply in ${countdown(chainPending.applyAfter - t)}` : "Apply now"}
+                  {applyWait === null ? "Waiting for chain time…" : applyWait > 0 ? `Apply in ${countdown(applyWait)}` : "Apply now"}
                 </button>
               </div>
             ) : !liveMode && simPending ? (
@@ -289,8 +196,8 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
                   <button
                     className="btn primary block"
                     style={{ marginTop: 12 }}
-                    disabled={busy || t < simPending.applyAfter}
-                    onClick={() => void apply()}
+                    disabled={t < simPending.applyAfter}
+                    onClick={apply}
                   >
                     {t < simPending.applyAfter ? `Apply in ${countdown(simPending.applyAfter - t)}` : "Apply now"}
                   </button>
@@ -342,10 +249,10 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
               </div>
             </div>
             <div className="row wrap" style={{ marginTop: 4 }}>
-              <button className="btn primary" disabled={busy} onClick={() => void propose(params.paused)}>
+              <button className="btn primary" disabled={disabled} onClick={() => propose()}>
                 Propose
               </button>
-              <button className="btn ghost" disabled={busy} onClick={() => void propose(!params.paused)}>
+              <button className="btn ghost" disabled={disabled} onClick={() => propose(true)}>
                 Propose {params.paused ? "unpause" : "pause"}
               </button>
             </div>
@@ -430,13 +337,13 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
 
       {tx ? (
         <TxModal
-          title={tx.simulated ? `${tx.title}` : tx.title}
+          title={tx.title}
           state={tx.stage}
-          hash={tx.hash}
+          hash={transaction.tx?.hash}
           error={tx.error}
-          statusText={tx.statusText ?? (tx.simulated ? "Recorded in Simulation" : "Submitted · awaiting inclusion")}
-          onClose={() => setTx(null)}
-          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
+          statusText={transaction.tx?.statusText}
+          onClose={liveMode ? transaction.close : () => setSimTx(null)}
+          explorerBase={explorerBaseFor(transaction.tx?.network)}
         />
       ) : null}
     </>

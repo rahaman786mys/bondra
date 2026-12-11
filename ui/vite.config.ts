@@ -1,7 +1,8 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+import { preprodEnv } from "./scripts/preprod-env.mjs";
 
 // The UI imports the off-chain library from its build output: run
 // `just -f off-chain/Justfile build` first (the top-level `just build` does).
@@ -21,9 +22,8 @@ const uiRoot = fileURLToPath(new URL("./", import.meta.url));
 
 // GitHub Pages serves the app from /<repo>/, so the project-page build needs a
 // base path; local `just frontend` keeps "/".
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, uiRoot, "");
-  const blockfrostKey = (env.BLOCKFROST_PROJECT_ID ?? "").trim();
+export default defineConfig(() => {
+  const { blockfrostKey, koiosUrl } = preprodEnv(uiRoot);
 
   // Browsers cannot call either indexer directly (no CORS headers). `just
   // frontend` and `just dev` proxy server-side; deployment.json only names the
@@ -31,16 +31,16 @@ export default defineConfig(({ mode }) => {
   // server — never in the client bundle or the public deployment file.
   const proxy = {
     "/koios": {
-      target: "https://preprod.koios.rest/api/v1",
+      target: koiosUrl,
       changeOrigin: true,
       rewrite: (path: string) => path.replace(/^\/koios/, ""),
     },
-    "/blockfrost": {
+    ...(blockfrostKey ? { "/blockfrost": {
       target: "https://cardano-preprod.blockfrost.io/api/v0",
       changeOrigin: true,
       rewrite: (path: string) => path.replace(/^\/blockfrost/, ""),
-      ...(blockfrostKey ? { headers: { project_id: blockfrostKey } } : {}),
-    },
+      headers: { project_id: blockfrostKey },
+    } } : {}),
   };
 
   return {

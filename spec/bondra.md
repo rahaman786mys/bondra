@@ -162,6 +162,16 @@ Ships precompiled in `@contracts-library/meshjs`; driven from
 changes). A change takes two transactions (propose, then apply after
 `applyDelay`).
 
+In the browser's Preprod mode, the first successful Settings read seeds the
+form. **Propose**, including **Propose pause** and **Propose unpause**, submits
+one transaction and leaves the current terms in force. **Apply now** is a
+separate signature and transaction, even with a zero configured delay. It
+requires a pending proposal and chain time at or after its apply time. The
+app reports Settings applied only after the Apply transaction is included and
+a fresh Settings read reflects the proposed terms. A failed refresh leaves the
+last successful read visible and disables writes until a fresh read succeeds.
+Simulation Settings affect only the simulated ledger.
+
 ## Transactions
 
 ### Bond (library builders, `off-chain/src/bond.ts`)

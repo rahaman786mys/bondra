@@ -3,6 +3,7 @@ import {
   BrowserWallet,
   customNetwork,
   deserializeAddress,
+  type KoiosProvider,
   type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
@@ -17,7 +18,6 @@ import {
   ProtocolSettings,
   type BondraProvider,
   type LoanEscrowDatum,
-  type ProtocolSettingsValue,
   type SettingsDeployment,
   type SettingsRef,
   type SettingsState,
@@ -60,13 +60,17 @@ export async function loadDeployment(): Promise<DeploymentFile | null> {
   }
 }
 
-export function makeProvider(dep: DeploymentFile): BondraProvider {
+type ProviderConnection =
+  | { kind: "koios"; provider: KoiosProvider }
+  | { kind: "yaci" | "blockfrost"; provider: BondraProvider };
+
+export function makeProvider(dep: DeploymentFile): ProviderConnection {
   if (dep.provider.kind === "yaci") {
-    return new YaciProvider(dep.provider.url, dep.provider.adminUrl);
+    return { kind: "yaci", provider: new YaciProvider(dep.provider.url, dep.provider.adminUrl) };
   }
   if (dep.provider.kind === "koios") {
     // Koios rejects Mesh's axios client; the library wraps it with fetch.
-    return createKoiosProvider(dep.provider.url);
+    return { kind: "koios", provider: createKoiosProvider(dep.provider.url) };
   }
   // Mesh treats a path or URL as a custom endpoint (no project_id header): the
   // Vite server proxy adds the Blockfrost key server-side, so the browser
@@ -75,7 +79,7 @@ export function makeProvider(dep: DeploymentFile): BondraProvider {
   if (!endpoint) {
     throw new Error("blockfrost deployment needs a baseUrl (e.g. /blockfrost) or a projectId");
   }
-  return new BlockfrostProvider(endpoint);
+  return { kind: "blockfrost", provider: new BlockfrostProvider(endpoint) };
 }
 
 export async function makeNetwork(dep: DeploymentFile, provider: BondraProvider): Promise<NetworkInput> {
@@ -122,6 +126,8 @@ export function availableWallets(): { id: string; name: string; icon?: string }[
 
 export type LiveSnapshot = {
   settings: SettingsState;
+  settingsTxHash: string;
+  chainNow: number | null;
   pool: bigint;
   escrows: { utxo: { txHash: string; outputIndex: number }; datum: LoanEscrowDatum }[];
   walletBalance: bigint;
@@ -134,7 +140,6 @@ export type LiveSnapshot = {
 /** A connected browser wallet plus the Bondra desk bound to a deployment. */
 export class LiveSession {
   readonly wallet: BrowserWallet;
-  readonly provider: BondraProvider;
   readonly deployment: DeploymentFile;
   readonly network: NetworkInput;
   readonly settings: ProtocolSettings;
@@ -143,14 +148,14 @@ export class LiveSession {
 
   private constructor(
     wallet: BrowserWallet,
-    provider: BondraProvider,
+    private readonly connection: ProviderConnection,
     network: NetworkInput,
     deployment: DeploymentFile,
   ) {
     this.wallet = wallet;
-    this.provider = provider;
     this.network = network;
     this.deployment = deployment;
+    const { provider } = connection;
     const input = { provider, wallet, network };
     this.settings = new ProtocolSettings({ ...input, deployment: deployment.settings });
     this.desk = new LoanDeskContract({
@@ -170,32 +175,32 @@ export class LiveSession {
 
   static async connect(walletName: string, deployment: DeploymentFile): Promise<LiveSession> {
     const wallet = await BrowserWallet.enable(walletName);
-    const provider = makeProvider(deployment);
-    const network = await makeNetwork(deployment, provider);
-    return new LiveSession(wallet, provider, network, deployment);
+    const connection = makeProvider(deployment);
+    const network = await makeNetwork(deployment, connection.provider);
+    return new LiveSession(wallet, connection, network, deployment);
   }
 
   async snapshot(): Promise<LiveSnapshot> {
     const address = await this.wallet.getChangeAddress();
-    const [settings, pool, escrows, utxos, networkId] = await Promise.all([
-      this.settings.read(),
-      this.loan.poolBalance(),
-      this.loan.escrows(),
-      this.provider.fetchAddressUTxOs(address),
+    const deskAddress = this.desk.getDeskScripts().deskAddress;
+    const reads = [
+      this.settings.fetch(),
+      readDesk(this.connection, deskAddress),
+      readAddress(this.connection, address),
       this.wallet.getNetworkId(),
-    ]);
-    const walletBalance = utxos.reduce(
-      (acc, u) => acc + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"),
-      0n,
-    );
+    ] as const;
+    const [{ state: settings, utxo }, desk, walletUtxos, networkId] = await Promise.all(reads).catch(async (cause) => {
+      // A retry must wait for the rest of this snapshot's outstanding reads.
+      await Promise.allSettled(reads);
+      throw cause;
+    });
+    const now = settings.pending ? await chainTime(this.connection.provider).catch(() => NaN) : NaN;
     return {
+      ...desk,
       settings,
-      pool,
-      escrows: escrows.map((e) => ({
-        utxo: { txHash: e.utxo.input.txHash, outputIndex: e.utxo.input.outputIndex },
-        datum: e.datum,
-      })),
-      walletBalance,
+      settingsTxHash: utxo.input.txHash,
+      chainNow: Number.isFinite(now) ? now : null,
+      walletBalance: walletUtxos.reduce((total, u) => total + u.lovelace, 0n),
       address,
       keyHash: deserializeAddress(address).pubKeyHash ?? "",
       networkId,
@@ -203,15 +208,39 @@ export class LiveSession {
   }
 
   /** Sign and submit a BuiltTx, returning its hash. */
-  async submit(built: { sign: () => Promise<unknown>; submit: () => Promise<unknown>; txHash: string }): Promise<string> {
+  async submit(
+    built: { sign: () => Promise<unknown>; submit: () => Promise<unknown>; txHash: string },
+    canSubmit?: () => boolean,
+  ): Promise<string> {
+    if (canSubmit && !canSubmit()) throw new Error("Retry Preprod before submitting with this wallet.");
     await built.sign();
+    if (canSubmit && !canSubmit()) throw new Error("Retry Preprod before submitting with this wallet.");
     await built.submit();
     return built.txHash;
   }
 
-  async fundPool(adaAmount: number): Promise<string> {
+  async waitForInclusion(hash: string, isCurrent: () => boolean): Promise<"included" | "invalid" | null> {
+    if (!hash) return null;
+    const deadline = Date.now() + 20_000;
+    while (isCurrent() && Date.now() < deadline) {
+      const lookup = this.connection.provider.fetchTxInfo(hash).catch(() => null);
+      let timer: number | undefined;
+      const timeout = new Promise<null>((resolve) => {
+        timer = window.setTimeout(() => resolve(null), deadline - Date.now());
+      });
+      const tx = await Promise.race([lookup, timeout]);
+      window.clearTimeout(timer);
+      if (!isCurrent()) return null;
+      if (tx?.hash === hash && tx.block) return tx.validContract === false ? "invalid" : "included";
+      const delay = Math.min(2_000, deadline - Date.now());
+      if (delay > 0) await new Promise((resolve) => window.setTimeout(resolve, delay));
+    }
+    return null;
+  }
+
+  async fundPool(adaAmount: number, canSubmit?: () => boolean): Promise<string> {
     const built = await this.loan.fundPool(BigInt(Math.round(adaAmount * 1_000_000)));
-    return this.submit(built);
+    return this.submit(built, canSubmit);
   }
 
   /**
@@ -220,7 +249,7 @@ export class LiveSession {
    * seed is handed to the builder — deriving the policy from one UTxO and
    * spending another would mint a note that can never burn.
    */
-  async openLoan(params: { tokenName: string; collateralAda: number; principalAda: number }): Promise<string> {
+  async openLoan(params: { tokenName: string; collateralAda: number; principalAda: number }, canSubmit?: () => boolean): Promise<string> {
     const { utxos } = await this.desk.txBuilder.readPayer(this.wallet);
     const seed = utxos[0];
     if (!seed) throw new Error("Wallet has no UTxOs to seed the note policy.");
@@ -235,16 +264,16 @@ export class LiveSession {
       seed: seedRef,
       settings: state,
     });
-    const txHash = await this.submit(built);
-    // Key by the full asset unit: two loans can share a label, never a unit.
+    // Save before broadcasting so a storage failure cannot strand a live note.
+    if (canSubmit && !canSubmit()) throw new Error("Retry Preprod before submitting with this wallet.");
     rememberNote(notePolicyId + tokenHex, {
       noteScript,
       notePolicyId,
       tokenHex,
       tokenName: params.tokenName,
-      txHash,
+      txHash: built.txHash,
     });
-    return txHash;
+    return this.submit(built, canSubmit);
   }
 
   private requireNote(unit: string) {
@@ -268,7 +297,7 @@ export class LiveSession {
     return loadAllNotes()[unit]?.tokenName;
   }
 
-  async repay(unit: string): Promise<string> {
+  async repay(unit: string, canSubmit?: () => boolean): Promise<string> {
     const note = this.requireNote(unit);
     const address = await this.wallet.getChangeAddress();
     if (!(await this.loan.noteUtxoAt(address, unit))) {
@@ -282,10 +311,10 @@ export class LiveSession {
       noteScript: note.noteScript,
       notePolicyId: note.notePolicyId,
     });
-    return this.submit(built);
+    return this.submit(built, canSubmit);
   }
 
-  async liquidate(unit: string): Promise<string> {
+  async liquidate(unit: string, canSubmit?: () => boolean): Promise<string> {
     const note = this.requireNote(unit);
     const address = await this.wallet.getChangeAddress();
     if (!(await this.loan.noteUtxoAt(address, unit))) {
@@ -299,32 +328,9 @@ export class LiveSession {
       noteScript: note.noteScript,
       notePolicyId: note.notePolicyId,
     });
-    return this.submit(built);
-  }
-
-  /** Propose a full settings value, wait out the delay, then apply it. */
-  async setSettings(value: ProtocolSettingsValue): Promise<{ proposeTx: string; applyTx: string }> {
-    const propose = await this.settings.proposeSettings(value);
-    const proposeTx = await this.submit(propose.built);
-    // Wait until the chain's own clock passes the apply gate.
-    for (let i = 0; i < 120; i++) {
-      const t = await chainTime(this.provider);
-      if (t >= propose.applyAfter) break;
-      await sleep(2_000);
-    }
-    const applyBuilt = await this.settings.apply();
-    const applyTx = await this.submit(applyBuilt);
-    return { proposeTx, applyTx };
-  }
-
-  async setPaused(paused: boolean): Promise<{ proposeTx: string; applyTx: string }> {
-    const state = await this.settings.read();
-    const { paused: _p, pending: _pend, ...rates } = state;
-    return this.setSettings({ ...rates, paused });
+    return this.submit(built, canSubmit);
   }
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function toHex(label: string): string {
   const hex = Array.from(new TextEncoder().encode(label))
@@ -396,40 +402,91 @@ export type ReadOnlyState = {
   deskAddress: string;
 };
 
-const lovelaceOf = (u: { output: { amount: { unit: string; quantity: string }[] } }): bigint =>
-  BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+type AddressOutput = {
+  txHash: string;
+  outputIndex: number;
+  lovelace: bigint;
+  datum?: string | null;
+};
+
+type KoiosAddress = {
+  utxo_set: { tx_hash: string; tx_index: number; value: string; inline_datum?: { bytes: string } | null }[];
+};
+
+type AddressPage = {
+  tx_hash: string;
+  output_index: number;
+  amount: { unit: string; quantity: string | number }[];
+  inline_datum?: string | null;
+}[];
+
+/** Read only the fields the desk displays. Mesh's fetchAddressUTxOs returns [] on errors. */
+async function readAddress({ kind, provider }: ProviderConnection, address: string): Promise<AddressOutput[]> {
+  // The UI and off-chain package can bundle distinct copies of the Mesh classes.
+  if (kind === "koios") {
+    const rows: KoiosAddress[] = await provider.post("address_info", { _addresses: [address] });
+    return rows.flatMap(({ utxo_set }) => utxo_set.map((row) => ({
+      txHash: row.tx_hash,
+      outputIndex: row.tx_index,
+      lovelace: BigInt(row.value),
+      datum: row.inline_datum?.bytes,
+    })));
+  }
+
+  const outputs: AddressOutput[] = [];
+  for (let page = 1; ; page++) {
+    let rows: AddressPage;
+    try {
+      rows = await provider.get(`addresses/${address}/utxos?page=${page}`);
+    } catch (cause) {
+      // The Blockfrost-compatible API can return 404 for an unused address.
+      if (page === 1 && typeof cause === "string" && /^\{.*"status":404[},]/s.test(cause)) return [];
+      throw cause;
+    }
+    for (const row of rows) {
+      outputs.push({
+        txHash: row.tx_hash,
+        outputIndex: row.output_index,
+        lovelace: BigInt(row.amount.find((asset) => asset.unit === "lovelace")?.quantity ?? "0"),
+        datum: row.inline_datum,
+      });
+    }
+    if (rows.length < 100) return outputs;
+  }
+}
+
+async function readDesk(connection: ProviderConnection, address: string): Promise<Pick<LiveSnapshot, "pool" | "escrows">> {
+  const utxos = await readAddress(connection, address);
+  let pool = 0n;
+  const escrows: LiveSnapshot["escrows"] = [];
+  for (const utxo of utxos) {
+    if (!utxo.datum) continue;
+    const datum = decodeDeskDatum(utxo.datum);
+    if (datum === null) pool += utxo.lovelace;
+    else escrows.push({ utxo: { txHash: utxo.txHash, outputIndex: utxo.outputIndex }, datum });
+  }
+  return { pool, escrows };
+}
 
 /** Read the Settings datum, pool and escrows straight from the chain. */
 export async function readOnlyPreprod(
-  provider: BondraProvider,
+  connection: ProviderConnection,
   settings: SettingsRef,
   deskAddress: string,
 ): Promise<ReadOnlyState> {
-  const settingsUtxo = await findSettingsUtxo(provider, settings);
+  const [settingsUtxo, desk] = await Promise.all([
+    findSettingsUtxo(connection.provider, settings),
+    readDesk(connection, deskAddress),
+  ]);
   if (!settingsUtxo || settingsUtxo.output.plutusData === undefined) {
     throw new Error("Settings UTxO not found on this deployment.");
   }
   const decoded = decodeSettings(settingsUtxo.output.plutusData);
-  const utxos = await provider.fetchAddressUTxOs(deskAddress);
-  let pool = 0n;
-  const escrows: ReadOnlyState["escrows"] = [];
-  for (const utxo of utxos) {
-    if (utxo.output.plutusData === undefined) continue;
-    const datum = decodeDeskDatum(utxo.output.plutusData);
-    if (datum === null) {
-      pool += lovelaceOf(utxo);
-    } else {
-      escrows.push({
-        ref: { txHash: utxo.input.txHash, outputIndex: utxo.input.outputIndex },
-        datum,
-      });
-    }
-  }
   return {
     state: decoded.state,
     settingsUtxo: { txHash: settingsUtxo.input.txHash, outputIndex: settingsUtxo.input.outputIndex },
-    pool,
-    escrows,
+    pool: desk.pool,
+    escrows: desk.escrows.map(({ utxo: ref, datum }) => ({ ref, datum })),
     settingsAddress: settings.address,
     deskAddress,
   };

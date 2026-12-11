@@ -1,44 +1,38 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
-import type { LiveCtx, Tab } from "../App.js";
+import type { Tab } from "../App.js";
 import { BOND_STEPS, COUPON_PER_STEP, UNIT_PRINCIPAL, demo, type DemoState } from "../lib/demo.js";
-import { ada, explorerBaseFor } from "../lib/format.js";
+import { ada } from "../lib/format.js";
 import { Guilloche, Reveal, Seal, Stamp, Tilt } from "../components/Ink.js";
 import { TxModal } from "../components/Bits.js";
 
 export default function Deposit({
-  live,
   demoState,
   go,
 }: {
-  live: LiveCtx | null;
   demoState: DemoState;
   go: (t: Tab) => void;
 }) {
   const [units, setUnits] = useState(1);
-  const [tx, setTx] = useState<{ stage: "building" | "success" | "error"; error?: string; simulated?: boolean } | null>(null);
+  const [tx, setTx] = useState<{ stage: "building" | "success" | "error"; error?: string } | null>(null);
   const [stamp, setStamp] = useState(0);
   const reduce = useStill();
-  const liveMode = live !== null && live.snapshot !== null;
 
   const cost = units * UNIT_PRINCIPAL;
   const couponsTotal = units * COUPON_PER_STEP * BOND_STEPS;
   const minted = tx?.stage === "success";
 
-  const mint = async () => {
-    if (liveMode) {
-      setTx({ stage: "error", simulated: false, error: "Live bond minting needs the bond block in deployment.json; use the CLI (`just -f off-chain/Justfile deposit`) for now." });
-      return;
-    }
-    setTx({ stage: "building", simulated: true });
+  const mint = () => {
+    if (tx) return;
+    setTx({ stage: "building" });
     const res = demo.depositBond(units);
     if (!res.ok) {
-      setTx({ stage: "error", error: res.error, simulated: true });
+      setTx({ stage: "error", error: res.error });
       return;
     }
     setStamp((s) => s + 1);
-    setTimeout(() => setTx({ stage: "success", simulated: true }), 520);
+    setTimeout(() => setTx({ stage: "success" }), 520);
   };
 
   return (
@@ -61,7 +55,7 @@ export default function Deposit({
           <div className="sheet">
             <div className="sheet-head">
               <h2 className="sheet-title">Order ticket</h2>
-              <span className="mini-label">{liveMode ? "live" : "simulated"}</span>
+              <span className="mini-label">simulated</span>
             </div>
 
             <div className="field">
@@ -245,7 +239,7 @@ export default function Deposit({
 
       {tx ? (
         <TxModal
-          title={tx.simulated ? "Certificate minted (simulated)" : "Minting certificate"}
+          title="Certificate minted (simulated)"
           state={tx.stage}
           error={tx.error}
           note={
@@ -253,7 +247,7 @@ export default function Deposit({
               ? "Next coupon falls due in 15 s. It appears as Claim on the certificate — no tab hunting."
               : undefined
           }
-          statusText={tx.simulated ? "Recorded in Simulation" : "Submitted · awaiting inclusion"}
+          statusText="Recorded in Simulation"
           onClose={() => setTx(null)}
           primary={
             tx.stage === "success"
@@ -266,7 +260,6 @@ export default function Deposit({
                 }
               : undefined
           }
-          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
         />
       ) : null}
     </>

@@ -94,6 +94,11 @@ export type SettingsState = ProtocolSettingsValue & {
   pending: (ProtocolSettingsValue & { applyAfter: number }) | null;
 };
 
+export function sameSettingsValue(a: ProtocolSettingsValue, b: ProtocolSettingsValue): boolean {
+  return a.paused === b.paused && a.interestBpsPerStep === b.interestBpsPerStep &&
+    a.maxLtvBps === b.maxLtvBps && a.loanTermSteps === b.loanTermSteps;
+}
+
 /** The contracts-library parameters of a deployment. */
 export function settingsParams(deployment: SettingsDeployment): SettingsParams {
   const auth = { kind: "key", hash: deployment.authKeyHash } as const;
@@ -315,9 +320,13 @@ export class ProtocolSettings {
   async proposeSettings(
     value: ProtocolSettingsValue,
     now?: number,
-  ): Promise<{ built: BuiltTx; applyAfter: number }> {
+  ) {
     const validFrom = now ?? (await chainTime(this.input.provider));
     const { utxo, datum } = await this.fetch();
+    return this.buildProposal(value, validFrom, utxo, datum);
+  }
+
+  private async buildProposal(value: ProtocolSettingsValue, validFrom: number, utxo: UTxO, datum: SettingsDatum) {
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
@@ -332,16 +341,14 @@ export class ProtocolSettings {
       proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
     });
     const built = await this.builder.build(parts, { payer: this.input.wallet });
-    return { built, applyAfter: proposalTiming(timing).nextApply };
+    return { built, value, applyAfter: proposalTiming(timing).nextApply };
   }
 
   /** Propose toggling only the pause flag (rates preserved). */
-  async proposePaused(
-    paused: boolean,
-    now?: number,
-  ): Promise<{ built: BuiltTx; applyAfter: number }> {
-    const { paused: _current, pending: _pending, ...rates } = await this.read();
-    return this.proposeSettings({ ...rates, paused }, now);
+  async proposePaused(paused: boolean, now?: number) {
+    const validFrom = now ?? (await chainTime(this.input.provider));
+    const { utxo, state: { pending: _pending, ...current }, datum } = await this.fetch();
+    return this.buildProposal({ ...current, paused }, validFrom, utxo, datum);
   }
 
   /**
@@ -349,9 +356,12 @@ export class ProtocolSettings {
    * from `now` (default: the chain's). Fails if there is none, or if that
    * time has not reached its `applyAfter`. Returns the built, UNSIGNED tx.
    */
-  async apply(now?: number): Promise<BuiltTx> {
+  async apply(now?: number, expected?: NonNullable<SettingsState["pending"]>): Promise<BuiltTx> {
     const validFrom = now ?? (await chainTime(this.input.provider));
-    const { utxo, datum } = await this.fetch();
+    const { utxo, datum, state } = await this.fetch();
+    if (expected && (!state.pending || state.pending.applyAfter !== expected.applyAfter || !sameSettingsValue(state.pending, expected))) {
+      throw new Error("The pending Settings proposal changed. Refresh Preprod and review it before applying.");
+    }
     const parts = applyParts({
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,

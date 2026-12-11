@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { createPortal } from "react-dom";
 import {
   makeNetwork,
   makeProvider,
@@ -11,7 +12,7 @@ import {
   LoanDeskContract,
   settingsRefFor,
 } from "bondra-off-chain";
-import { ada, pct, shortHash } from "../lib/format.js";
+import { ada, explorerBaseFor, pct, shortHash } from "../lib/format.js";
 import { useDialog } from "../lib/dialog.js";
 
 export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFile; onClose: () => void }) {
@@ -24,7 +25,8 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
     let cancelled = false;
     (async () => {
       try {
-        const provider = makeProvider(deployment);
+        const connection = makeProvider(deployment);
+        const { provider } = connection;
         const network = await makeNetwork(deployment, provider);
         const networkId = deployment.network === "mainnet" ? 1 : 0;
         const settings = settingsRefFor(deployment.settings, networkId);
@@ -35,7 +37,7 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
           interval: deployment.interval,
         });
         const scripts = contract.getDeskScripts();
-        const state = await readOnlyPreprod(provider, settings, scripts.deskAddress);
+        const state = await readOnlyPreprod(connection, settings, scripts.deskAddress);
         if (cancelled) return;
         setDesk({ address: scripts.deskAddress, hash: scripts.deskHash });
         setData(state);
@@ -48,11 +50,9 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
     };
   }, [deployment]);
 
-  const explorer = deployment.network === "mainnet"
-    ? "https://cardanoscan.io/transaction/"
-    : "https://preprod.cardanoscan.io/transaction/";
+  const explorer = explorerBaseFor(deployment.network);
 
-  return (
+  return createPortal(
     <div className="overlay" onClick={onClose}>
       <motion.div
         ref={modalRef}
@@ -65,9 +65,9 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
         animate={{ opacity: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 id="preprod-board-title">Preprod · read-only</h3>
+        <h3 id="preprod-board-title">Preprod board</h3>
         <div className="dim small" style={{ marginBottom: 14 }}>
-          Chain data only — not the simulation. Every hash links to the preprod explorer.
+          Wallet-free chain data for the configured loan desk.
         </div>
 
         {error ? <div className="note warn">{error}</div> : null}
@@ -99,9 +99,11 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
             </table>
 
             <div className="mini-label" style={{ marginBottom: 4 }}>Settings UTxO</div>
-            <a className="hash cobalt" href={`${explorer}${data.settingsUtxo.txHash}`} target="_blank" rel="noreferrer">
-              {data.settingsUtxo.txHash}#{data.settingsUtxo.outputIndex} ↗
-            </a>
+            {explorer ? (
+              <a className="hash cobalt" href={`${explorer}${data.settingsUtxo.txHash}`} target="_blank" rel="noreferrer">
+                {data.settingsUtxo.txHash}#{data.settingsUtxo.outputIndex} ↗
+              </a>
+            ) : <div className="hash">{data.settingsUtxo.txHash}#{data.settingsUtxo.outputIndex}</div>}
             <div style={{ height: 10 }} />
             <div className="mini-label" style={{ marginBottom: 4 }}>Loan desk</div>
             <div className="hash">{desk?.address}</div>
@@ -113,9 +115,11 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
                 {data.escrows.map((e: ReadOnlyState["escrows"][number]) => (
                   <div className="spread" key={`${e.ref.txHash}#${e.ref.outputIndex}`} style={{ borderTop: "1px solid var(--rule-soft)", padding: "7px 0" }}>
                     <span className="num small">{ada(e.datum.principal)} ADA · {ada(e.datum.collateral)} coll · {pct(e.datum.rateBps)}/step</span>
-                    <a className="hash cobalt small" href={`${explorer}${e.ref.txHash}`} target="_blank" rel="noreferrer">
-                      {shortHash(e.ref.txHash, 8, 6)} ↗
-                    </a>
+                    {explorer ? (
+                      <a className="hash cobalt small" href={`${explorer}${e.ref.txHash}`} target="_blank" rel="noreferrer">
+                        {shortHash(e.ref.txHash, 8, 6)} ↗
+                      </a>
+                    ) : <span className="hash small">{shortHash(e.ref.txHash, 8, 6)}</span>}
                   </div>
                 ))}
               </div>
@@ -127,6 +131,7 @@ export function PreprodBoard({ deployment, onClose }: { deployment: DeploymentFi
           <button className="btn" onClick={onClose}>Close</button>
         </div>
       </motion.div>
-    </div>
+    </div>,
+    document.body,
   );
 }

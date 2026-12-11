@@ -1,6 +1,9 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDialog } from "../lib/dialog.js";
+
+export type TxStage = "building" | "submitted" | "success" | "error";
 
 /** The one shared modal: a docket sheet with a wax-stamp state. */
 export function TxModal({
@@ -15,7 +18,7 @@ export function TxModal({
   primary,
 }: {
   title: string;
-  state: "building" | "success" | "error";
+  state: TxStage;
   hash?: string;
   error?: string;
   note?: string;
@@ -24,25 +27,25 @@ export function TxModal({
   explorerBase?: string;
   primary?: { label: string; onClick: () => void };
 }) {
-  const done = state === "success" || state === "error";
-  const modalRef = useDialog(onClose);
-  useEffect(() => {
+  const done = state !== "building";
+  const modalRef = useDialog(onClose, done);
+  useLayoutEffect(() => {
     // The busy dialog holds focus on its container; when controls appear,
     // move focus to the primary action (or a dismiss action if there is none).
     if (!done) return;
     const el = modalRef.current;
     if (!el) return;
     const active = document.activeElement;
-    if (active && active !== el && el.contains(active) && active.tagName === "BUTTON") return;
+    if (active && active !== el && el.contains(active) && !active.matches("a")) return;
     const target =
       el.querySelector<HTMLElement>("[data-primary]") ??
       el.querySelector<HTMLElement>("[data-dismiss]");
     target?.focus();
   }, [done, modalRef]);
-  const stampText = state === "success" ? "entered" : state === "error" ? "refused" : "pressing";
+  const stampText = state === "success" ? "entered" : state === "error" ? "refused" : state === "submitted" ? "filed" : "pressing";
   const stampColor = state === "error" ? "var(--verm)" : state === "success" ? "var(--green)" : "var(--faint)";
 
-  return (
+  return createPortal(
     <AnimatePresence>
       <motion.div
         className="overlay"
@@ -70,7 +73,9 @@ export function TxModal({
           <div aria-busy={state === "building"} />
           <div className="row" style={{ margin: "10px 0 16px", gap: 10 }}>
             {state === "success" ? (
-              <span className="chip green">{statusText ?? "confirmed"}</span>
+              <span className="chip green" role="status">{statusText ?? "Recorded in Simulation"}</span>
+            ) : state === "submitted" ? (
+              <span className="chip plain" role="status">{statusText ?? "Submitted · awaiting inclusion"}</span>
             ) : state === "error" ? (
               <span className="chip verm">failed</span>
             ) : (
@@ -106,6 +111,7 @@ export function TxModal({
           ) : null}
         </motion.div>
       </motion.div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

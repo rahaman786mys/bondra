@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { createPortal } from "react-dom";
 import { useDialog } from "../lib/dialog.js";
 
 /**
@@ -15,7 +16,7 @@ const tx = (hash: string) => `https://preprod.cardanoscan.io/transaction/${hash}
 
 export function Receipts({ onClose }: { onClose: () => void }) {
   const modalRef = useDialog(onClose);
-  return (
+  return createPortal(
     <div className="overlay" onClick={onClose}>
       <motion.div
         ref={modalRef}
@@ -65,6 +66,7 @@ export function Receipts({ onClose }: { onClose: () => void }) {
           <button className="btn" onClick={onClose}>Close</button>
         </div>
       </motion.div>
-    </div>
+    </div>,
+    document.body,
   );
 }

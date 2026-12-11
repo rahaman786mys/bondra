@@ -1,34 +1,31 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
-import type { LiveCtx } from "../App.js";
+import { errorMessage, useLiveTransaction, type LiveCtx } from "../lib/live.js";
 import { COUPON_PER_STEP, debtOf, deadlineOf, demo, stepsElapsed, useNow, type DemoState } from "../lib/demo.js";
 import { ada, countdown, explorerBaseFor, pct } from "../lib/format.js";
 import { AnimatedNumber, Reveal } from "../components/Ink.js";
-import { TxModal } from "../components/Bits.js";
+import { TxModal, type TxStage } from "../components/Bits.js";
 
-type TxState = { title: string; stage: "building" | "success" | "error"; hash?: string; error?: string; simulated?: boolean };
+type SimTx = { title: string; stage: TxStage; error?: string };
 
 export default function Loans({ live, demoState }: { live: LiveCtx | null; demoState: DemoState }) {
   const t = useNow();
-  const reduce = useStill();
-  const liveMode = live !== null && live.snapshot !== null;
-  const paused = liveMode ? live!.snapshot!.settings.paused : demoState.params.paused;
-  const params = liveMode
-    ? {
-        interestBpsPerStep: live!.snapshot!.settings.interestBpsPerStep,
-        maxLtvBps: live!.snapshot!.settings.maxLtvBps,
-        loanTermSteps: live!.snapshot!.settings.loanTermSteps,
-        paused,
-      }
-    : demoState.params;
+  const liveMode = live !== null;
+  const params = live?.snapshot.settings ?? demoState.params;
+  const paused = params.paused;
 
   const [collateral, setCollateral] = useState(300);
   const [principal, setPrincipal] = useState(100);
   const [fundAmount, setFundAmount] = useState(1000);
-  const [tx, setTx] = useState<TxState | null>(null);
+  const [simTx, setSimTx] = useState<SimTx | null>(null);
+  const transaction = useLiveTransaction(live);
+  const tx = liveMode ? transaction.tx : simTx;
 
-  const pool = liveMode ? Number(live!.snapshot!.pool) : demoState.pool;
+  const runLive = (title: string, submit: (canSubmit: () => boolean) => Promise<string>) =>
+    transaction.run(title, async (canSubmit) => ({ hash: await submit(canSubmit) }));
+
+  const pool = live ? Number(live.snapshot.pool) : demoState.pool;
   const demoOpen = demoState.loans.filter((l) => !l.repaidAt && !l.liquidatedAt);
   const borrowed = liveMode
     ? live!.snapshot!.escrows.reduce((a, e) => a + Number(e.datum.principal), 0)
@@ -54,38 +51,37 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
   const coverage = !liveMode && outstanding > 0 ? reserve / outstanding : null;
   const barMax = Math.max(reserve, outstanding, 1);
 
-  const run = async (title: string, fn: () => Promise<string | null>) => {
-    setTx({ title, stage: "building", simulated: !liveMode });
+  const exitSimulation = (title: string, action: () => { ok: boolean; error?: string }) => {
     try {
-      const hash = await fn();
-      setTx({ title, stage: "success", hash: hash ?? undefined, simulated: !liveMode });
-    } catch (e) {
-      setTx({ title, stage: "error", error: e instanceof Error ? e.message : String(e), simulated: !liveMode });
+      const result = action();
+      setSimTx(result.ok ? { title, stage: "success" } : { title, stage: "error", error: result.error });
+    } catch (cause) {
+      setSimTx({ title, stage: "error", error: errorMessage(cause) });
     }
   };
 
   const open = () => {
     const token = `loan-${Math.random().toString(36).slice(2, 6)}`;
-    if (liveMode) {
-      void run("Open loan", () => live!.session.openLoan({ tokenName: token, collateralAda: collateral, principalAda: principal }));
+    if (live) {
+      void runLive("Open loan", (canSubmit) => live.session.openLoan({ tokenName: token, collateralAda: collateral, principalAda: principal }, canSubmit));
       return;
     }
-    setTx({ title: "Open loan", stage: "building", simulated: true });
+    setSimTx({ title: "Open loan", stage: "building" });
     setTimeout(() => {
       const res = demo.openLoan(collateral * 1_000_000, principal * 1_000_000, token);
-      setTx(res.ok ? { title: "Open loan", stage: "success", simulated: true } : { title: "Open loan", stage: "error", error: res.error, simulated: true });
+      setSimTx(res.ok ? { title: "Open loan", stage: "success" } : { title: "Open loan", stage: "error", error: res.error });
     }, 620);
   };
 
   const fund = () => {
-    if (liveMode) {
-      void run("Fund pool", () => live!.session.fundPool(fundAmount));
+    if (live) {
+      void runLive("Fund pool", (canSubmit) => live.session.fundPool(fundAmount, canSubmit));
       return;
     }
-    setTx({ title: "Fund pool", stage: "building", simulated: true });
+    setSimTx({ title: "Fund pool", stage: "building" });
     setTimeout(() => {
       demo.fundPool(fundAmount * 1_000_000);
-      setTx({ title: "Fund pool", stage: "success", simulated: true });
+      setSimTx({ title: "Fund pool", stage: "success" });
     }, 480);
   };
 
@@ -181,7 +177,7 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
               </div>
             ) : null}
 
-            <button className="btn primary block" style={{ marginTop: 16 }} disabled={paused || overLimit || principal <= 0} onClick={open}>
+            <button className="btn primary block" style={{ marginTop: 16 }} disabled={transaction.disabled || paused || overLimit || principal <= 0} onClick={open}>
               {paused ? "Lending paused" : `Borrow ${principal.toFixed(2)} ADA`}
             </button>
             <div className="note" style={{ marginTop: 12 }}>
@@ -278,7 +274,7 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                   <label>Amount · ADA</label>
                   <input className="input" value={fundAmount} onChange={(e) => setFundAmount(Number(e.target.value.replace(/[^\d.]/g, "")) || 0)} />
                 </div>
-                <button className="btn cobalt" onClick={fund} disabled={fundAmount <= 0}>Add to pool</button>
+                <button className="btn cobalt" onClick={fund} disabled={transaction.disabled || fundAmount <= 0}>Add to pool</button>
               </div>
               <div className="note" style={{ marginTop: 14 }}>
                 Any UTxO carrying <span className="mono">PoolDatum</span> at the desk address joins the
@@ -337,11 +333,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td className="num">{after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
                             {isMine ? (
-                              <button className="btn primary small" disabled={!hasNote} onClick={() => void run("Repay loan", () => live!.session.repay(unit))}>
+                              <button className="btn primary small" disabled={!hasNote || transaction.disabled} onClick={() => void runLive("Repay loan", (canSubmit) => live!.session.repay(unit, canSubmit))}>
                                 Repay
                               </button>
                             ) : after ? (
-                              <button className="btn small" disabled={!hasNote} onClick={() => void run("Liquidate", () => live!.session.liquidate(unit))}>
+                              <button className="btn small" disabled={!hasNote || transaction.disabled} onClick={() => void runLive("Liquidate", (canSubmit) => live!.session.liquidate(unit, canSubmit))}>
                                 Liquidate
                               </button>
                             ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -368,11 +364,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                           <td className="num">{closed ? <span className="faint">{loan.repaidAt ? "repaid" : "liquidated"}</span> : after ? <span className="verm">passed</span> : countdown(deadline - t)}</td>
                           <td className="num">
                             {closed ? <span className="faint">—</span> : isMine ? (
-                              <button className="btn primary small" onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                              <button className="btn primary small" onClick={() => exitSimulation("Repay loan", () => demo.repayLoan(loan.id))}>
                                 Repay {ada(debt)} ADA
                               </button>
                             ) : after ? (
-                              <button className="btn small" onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                              <button className="btn small" onClick={() => exitSimulation("Liquidate", () => demo.liquidateLoan(loan.id))}>
                                 Liquidate
                               </button>
                             ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -414,11 +410,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       </div>
                       <div style={{ marginTop: 10 }}>
                         {isMine ? (
-                          <button className="btn primary small" disabled={!hasNote} onClick={() => void run("Repay loan", () => live!.session.repay(unit))}>
+                          <button className="btn primary small" disabled={!hasNote || transaction.disabled} onClick={() => void runLive("Repay loan", (canSubmit) => live!.session.repay(unit, canSubmit))}>
                             Repay {ada(debt)} ADA
                           </button>
                         ) : after ? (
-                          <button className="btn small" disabled={!hasNote} onClick={() => void run("Liquidate", () => live!.session.liquidate(unit))}>
+                          <button className="btn small" disabled={!hasNote || transaction.disabled} onClick={() => void runLive("Liquidate", (canSubmit) => live!.session.liquidate(unit, canSubmit))}>
                             Liquidate
                           </button>
                         ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -453,11 +449,11 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                       </div>
                       <div style={{ marginTop: 10 }}>
                         {closed ? <span className="faint small">—</span> : isMine ? (
-                          <button className="btn primary small" onClick={() => void run("Repay loan", async () => { const r = demo.repayLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                          <button className="btn primary small" onClick={() => exitSimulation("Repay loan", () => demo.repayLoan(loan.id))}>
                             Repay {ada(debt)} ADA
                           </button>
                         ) : after ? (
-                          <button className="btn small" onClick={() => void run("Liquidate", async () => { const r = demo.liquidateLoan(loan.id); if (!r.ok) throw new Error(r.error); return null; })}>
+                          <button className="btn small" onClick={() => exitSimulation("Liquidate", () => demo.liquidateLoan(loan.id))}>
                             Liquidate
                           </button>
                         ) : <span className="chip plain" style={{ transform: "none" }}>open</span>}
@@ -471,13 +467,13 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
 
       {tx ? (
         <TxModal
-          title={tx.simulated ? `${tx.title} (simulated)` : tx.title}
+          title={liveMode ? tx.title : `${tx.title} (simulated)`}
           state={tx.stage}
-          hash={tx.hash}
+          hash={transaction.tx?.hash}
           error={tx.error}
-          statusText={tx.simulated ? "Recorded in Simulation" : tx.stage === "success" ? "Submitted · awaiting inclusion" : undefined}
-          onClose={() => { setTx(null); void live?.refresh(); }}
-          explorerBase={tx.simulated ? undefined : explorerBaseFor(live?.deployment.network)}
+          statusText={transaction.tx?.statusText}
+          onClose={liveMode ? transaction.close : () => setSimTx(null)}
+          explorerBase={explorerBaseFor(transaction.tx?.network)}
         />
       ) : null}
     </>

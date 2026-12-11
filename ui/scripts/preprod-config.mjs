@@ -2,7 +2,7 @@
 /**
  * Write ui/public/deployment.json for the preprod frontend.
  *
- * Inputs (ui/.env, then ../.env, then the process environment):
+ * Provider and deployment inputs are shared with the Vite proxy.
  *   KOIOS_URL                                 — keyless preprod endpoint
  *                                               (recommended: https://preprod.koios.rest/api/v1)
  *   or BLOCKFROST_PROJECT_ID                  — a preprod project id from
@@ -23,53 +23,20 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { preprodEnv } from "./preprod-env.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const uiRoot = resolve(here, "..");
-const repoRoot = resolve(uiRoot, "..");
-
-function loadEnvFile(path) {
-  if (!existsSync(path)) return;
-  const text = readFileSync(path, "utf8");
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (!m) continue;
-    const [, key, raw] = m;
-    if (process.env[key] !== undefined) continue;
-    process.env[key] = raw.replace(/^["']|["']$/g, "");
-  }
-}
-
-loadEnvFile(resolve(uiRoot, ".env"));
-loadEnvFile(resolve(uiRoot, ".env.local"));
-
-const koiosUrl = (process.env.KOIOS_URL ?? "").trim();
-const key = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim();
+const { blockfrostKey, settingsPath, bondPath } = preprodEnv(uiRoot);
 
 // Both providers are reached through same-origin proxies that `just frontend`
 // runs (browsers get no CORS from either). The Blockfrost key is injected into
 // the proxy request server-side by vite.config.ts, so the public deployment
 // file only ever names a path — never the key itself.
-const provider = key
+const provider = blockfrostKey
   ? { kind: "blockfrost", baseUrl: "/blockfrost" }
-  : koiosUrl
-    ? { kind: "koios", url: "/koios" }
-    : null;
+  : { kind: "koios", url: "/koios" };
 
-if (!provider) {
-  console.error(
-    "No preprod provider. Copy ui/.env.example to ui/.env and set either\n" +
-      "KOIOS_URL (keyless, e.g. https://preprod.koios.rest/api/v1) or\n" +
-      "BLOCKFROST_PROJECT_ID (a preprod project id; it stays server-side).",
-  );
-  process.exit(1);
-}
-
-// Paths in ui/.env are relative to ui/ (the file that sets them); defaults are
-// relative to the repo root.
-const settingsPath = process.env.SETTINGS_FILE
-  ? resolve(uiRoot, process.env.SETTINGS_FILE)
-  : resolve(repoRoot, "off-chain/settings.json");
 if (!existsSync(settingsPath)) {
   console.error(
     `No Settings deployment at ${settingsPath}.\n` +
@@ -81,9 +48,6 @@ if (!existsSync(settingsPath)) {
 }
 const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
 
-const bondPath = process.env.BOND_FILE
-  ? resolve(uiRoot, process.env.BOND_FILE)
-  : resolve(repoRoot, "off-chain/bondra.json");
 let interval = 10_000;
 let bond;
 if (existsSync(bondPath)) {

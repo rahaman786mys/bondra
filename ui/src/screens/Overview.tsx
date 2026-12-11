@@ -14,36 +14,21 @@ export default function Overview({
   live: LiveCtx | null;
   demoState: DemoState;
 }) {
+  return live ? <PreprodOverview live={live} go={go} /> : <SimulationOverview go={go} demoState={demoState} />;
+}
+
+function SimulationOverview({ go, demoState }: { go: (t: Tab) => void; demoState: DemoState }) {
   const t = useNow();
   const reduce = useStill();
-  const liveMode = live !== null && live.snapshot !== null;
-
-  const pool = liveMode ? Number(live!.snapshot!.pool) : demoState.pool;
-  const params = liveMode ? live!.snapshot!.settings : demoState.params;
-  const openLoans = liveMode ? [] : demoState.loans.filter((l) => !l.repaidAt && !l.liquidatedAt);
-  const activeBonds = liveMode ? [] : demoState.bonds.filter((b) => !b.principalRedeemed);
-  const principalOutstanding = liveMode
-    ? live!.snapshot!.escrows.reduce((a, e) => a + Number(e.datum.principal), 0)
-    : activeBonds.length * UNIT_PRINCIPAL + openLoans.reduce((a, l) => a + l.principal, 0);
-  const tvl = liveMode ? pool : pool + demoState.bondVault;
-  const paused = liveMode ? live!.snapshot!.settings.paused : demoState.params.paused;
+  const { pool, params } = demoState;
+  const openLoans = demoState.loans.filter((l) => !l.repaidAt && !l.liquidatedAt);
+  const activeBonds = demoState.bonds.filter((b) => !b.principalRedeemed);
+  const principalOutstanding = activeBonds.length * UNIT_PRINCIPAL + openLoans.reduce((a, l) => a + l.principal, 0);
+  const tvl = pool + demoState.bondVault;
+  const { paused } = params;
   const couponTotal = COUPON_PER_STEP * BOND_STEPS;
   const termYieldBps = Math.round((couponTotal / UNIT_PRINCIPAL) * 10_000);
-  const liveInterval = live?.session.deployment.interval ?? 10_000;
-  const nextMaturity = liveMode
-    ? live!.snapshot!.escrows.length > 0
-      ? Math.max(
-          0,
-          Math.min(
-            ...live!.snapshot!.escrows.map(
-              (e) => e.datum.openedAt + e.datum.termSteps * liveInterval,
-            ),
-          ) - t,
-        )
-      : 0
-    : activeBonds.length > 0
-      ? Math.max(0, maturityOf(activeBonds[0]!, demoState.stepMs) - t)
-      : 0;
+  const nextMaturity = activeBonds.length > 0 ? Math.max(0, maturityOf(activeBonds[0]!, demoState.stepMs) - t) : 0;
 
   return (
     <>
@@ -184,8 +169,7 @@ export default function Overview({
         </div>
       </section>
 
-      {/* ————— ticker (simulation only: no mixed totals on Preprod) ————— */}
-      {!liveMode ? (
+      {/* ————— ticker ————— */}
         <div className="ticker" aria-hidden="true">
           <div className="ticker-track">
             {[0, 1].map((k) => (
@@ -202,7 +186,6 @@ export default function Overview({
             ))}
           </div>
         </div>
-      ) : null}
 
       {/* ————— figures ————— */}
       <Reveal>
@@ -230,32 +213,24 @@ export default function Overview({
           <div className="sheet">
             <div className="figure">
               <span className="figure-label">Certificates</span>
-              {liveMode ? (
-                <span className="figure-value">—<span className="unit">not read</span></span>
-              ) : (
-                <span className="figure-value">
-                  <AnimatedNumber value={activeBonds.length} />
-                  <span className="unit">in circulation</span>
-                </span>
-              )}
+              <span className="figure-value">
+                <AnimatedNumber value={activeBonds.length} />
+                <span className="unit">in circulation</span>
+              </span>
               <span className="figure-sub">
-                {liveMode ? "bond reads are not enabled in this build" : `${ada(principalOutstanding, 0)} ADA principal`}
+                {ada(principalOutstanding, 0)} ADA principal
               </span>
             </div>
           </div>
           <div className="sheet">
             <div className="figure">
               <span className="figure-label">Term yield</span>
-              {liveMode ? (
-                <span className="figure-value">—<span className="unit">simulation only</span></span>
-              ) : (
-                <span className="figure-value">
-                  <AnimatedNumber value={termYieldBps / 100} format={(n) => n.toFixed(1)} />
-                  <span className="unit">% / term</span>
-                </span>
-              )}
+              <span className="figure-value">
+                <AnimatedNumber value={termYieldBps / 100} format={(n) => n.toFixed(1)} />
+                <span className="unit">% / term</span>
+              </span>
               <span className="figure-sub">
-                {liveMode ? "certificate terms are simulated" : `${BOND_STEPS} steps · ${ada(COUPON_PER_STEP)} ADA each`}
+                {BOND_STEPS} steps · {ada(COUPON_PER_STEP)} ADA each
               </span>
             </div>
           </div>
@@ -318,7 +293,7 @@ export default function Overview({
             </div>
             <div className="spread" style={{ marginTop: 18, paddingTop: 12, borderTop: "1px solid var(--rule)" }}>
               <span className="mini-label">desk address</span>
-              <span className="hash">{liveMode ? shortHash(live!.session.desk.getDeskScripts().deskHash, 12, 8) : "example instance · see governance"}</span>
+              <span className="hash">example instance · see governance</span>
             </div>
           </div>
         </Reveal>
@@ -329,15 +304,15 @@ export default function Overview({
           <div className="sheet">
             <div className="sheet-head">
               <h2 className="sheet-title">Recently entered</h2>
-              <span className="mini-label">{liveMode ? "live reads" : "simulated ledger"}</span>
+              <span className="mini-label">simulated ledger</span>
             </div>
             <div>
-              {(liveMode ? liveActivity(live!) : demoState.txs).slice(0, 6).map((tx) => (
+              {demoState.txs.slice(0, 6).map((tx) => (
                 <div className="feed-row" key={tx.id}>
                   <span className="feed-tag">{tx.kind}</span>
                   <span className="dim">{tx.detail}</span>
                   <span className="feed-time">
-                    {"at" in tx ? `${countdown(Math.max(0, Date.now() - tx.at))} ago` : "now"}
+                    {countdown(Math.max(0, Date.now() - tx.at))} ago
                   </span>
                 </div>
               ))}
@@ -371,16 +346,54 @@ export default function Overview({
   );
 }
 
-function liveActivity(live: LiveCtx): { id: string; kind: string; detail: string; at: number }[] {
-  const s = live.snapshot;
-  if (!s) return [];
-  return [
-    { id: "pool", kind: "Pool", detail: `${ada(s.pool)} ADA available for borrowing`, at: Date.now() },
-    ...s.escrows.map((e) => ({
-      id: e.utxo.txHash + e.utxo.outputIndex,
-      kind: "Escrow",
-      detail: `${ada(e.datum.principal)} ADA borrowed · ${ada(e.datum.collateral)} ADA collateral`,
-      at: e.datum.openedAt,
-    })),
-  ];
+function PreprodOverview({ live, go }: { live: LiveCtx; go: (t: Tab) => void }) {
+  const { pool, escrows, settings } = live.snapshot;
+  const principal = escrows.reduce((total, { datum }) => total + datum.principal, 0n);
+  const collateral = escrows.reduce((total, { datum }) => total + datum.collateral, 0n);
+  const { deskHash } = live.session.desk.getDeskScripts();
+
+  return (
+    <>
+      <div className="page-head">
+        <div className="kicker">Cardano Preprod · loan desk</div>
+        <h1 className="display">The Preprod <em>desk.</em></h1>
+        <p className="lede">Read available liquidity, open escrows and the Settings in force on this deployment.</p>
+        <button className="btn primary" onClick={() => go("loans")}>Open the loan docket</button>
+      </div>
+      <div className="grid cols-2">
+        <Reveal>
+          <div className="sheet">
+            <div className="sheet-head">
+              <h2 className="sheet-title">Loan desk</h2>
+              <span className="mini-label">{escrows.length} open escrows</span>
+            </div>
+            <table className="ledger">
+              <tbody>
+                <tr><td className="dim">Pool available</td><td className="num">{ada(pool)} ADA</td></tr>
+                <tr><td className="dim">Principal on loan</td><td className="num">{ada(principal)} ADA</td></tr>
+                <tr><td className="dim">Collateral locked</td><td className="num">{ada(collateral)} ADA</td></tr>
+                <tr><td className="dim">Desk hash</td><td className="num" title={deskHash}>{shortHash(deskHash)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </Reveal>
+        <Reveal delay={0.08}>
+          <div className="sheet">
+            <div className="sheet-head">
+              <h2 className="sheet-title">Desk condition</h2>
+              <span className="mini-label">{settings.paused ? "paused" : "open for business"}</span>
+            </div>
+            <table className="ledger">
+              <tbody>
+                <tr><td className="dim">Interest per step</td><td className="num">{pct(settings.interestBpsPerStep)}</td></tr>
+                <tr><td className="dim">Maximum LTV at open</td><td className="num">{pct(settings.maxLtvBps, 0)}</td></tr>
+                <tr><td className="dim">Loan term</td><td className="num">{settings.loanTermSteps} steps</td></tr>
+              </tbody>
+            </table>
+            <button className="btn ghost" style={{ marginTop: 14 }} onClick={() => go("governance")}>View Settings</button>
+          </div>
+        </Reveal>
+      </div>
+    </>
+  );
 }
