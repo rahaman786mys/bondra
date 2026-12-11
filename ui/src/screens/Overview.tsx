@@ -57,9 +57,9 @@ export default function Overview({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease: [0.22, 0.7, 0.2, 1] }}
           >
-            A bond is a promise
+            The certificate
             <br />
-            you can <em>hold</em>, and <span className="ink-blue">sell</span>.
+            changes hands.
           </motion.h1>
           <Flouroosh width={220} />
 
@@ -90,15 +90,13 @@ export default function Overview({
             animate={{ opacity: 1 }}
             transition={{ delay: 0.25, duration: 0.6 }}
           >
-            Bondra issues transferable fixed-term certificates with a prefunded coupon schedule, and
-            runs a separate loan desk against overcollateralised escrows. The terms are engraved in
-            the script, not in a promise — whoever holds the certificate owns what is left of it.
+            Its unclaimed coupons and principal claim follow it. The treasury funds coupons upfront.
           </motion.p>
           <div className="sheet thin" style={{ marginTop: 20, display: "flex", gap: 18, flexWrap: "wrap" }}>
             {[
               ["1", "Lock 100 ADA", "mint a bearer certificate at step 0"],
               ["2", "Claim & tear coupons", "2.50 ADA per step, burn to be paid"],
-              ["3", "Transfer or graduate", "102.50 and 100 ADA keep moving with it"],
+              ["3", "Transfer or graduate", "Unclaimed coupons and principal follow the certificate."],
             ].map(([n, t, b]) => (
               <div key={n} style={{ display: "flex", gap: 9, alignItems: "baseline" }}>
                 <span className="serif" style={{ fontSize: 18, color: "var(--verm)" }}>{n}</span>

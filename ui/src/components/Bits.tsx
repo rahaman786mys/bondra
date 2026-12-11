@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDialog } from "../lib/dialog.js";
 
@@ -25,6 +26,19 @@ export function TxModal({
 }) {
   const done = state === "success" || state === "error";
   const modalRef = useDialog(onClose);
+  useEffect(() => {
+    // The busy dialog holds focus on its container; when controls appear,
+    // move focus to the primary action (or a dismiss action if there is none).
+    if (!done) return;
+    const el = modalRef.current;
+    if (!el) return;
+    const active = document.activeElement;
+    if (active && active !== el && el.contains(active) && active.tagName === "BUTTON") return;
+    const target =
+      el.querySelector<HTMLElement>("[data-primary]") ??
+      el.querySelector<HTMLElement>("[data-dismiss]");
+    target?.focus();
+  }, [done, modalRef]);
   const stampText = state === "success" ? "entered" : state === "error" ? "refused" : "pressing";
   const stampColor = state === "error" ? "var(--verm)" : state === "success" ? "var(--green)" : "var(--faint)";
 
@@ -53,6 +67,7 @@ export function TxModal({
             <span>{stampText}</span>
           </div>
           <h3 id="tx-modal-title">{title}</h3>
+          <div aria-busy={state === "building"} />
           <div className="row" style={{ margin: "10px 0 16px", gap: 10 }}>
             {state === "success" ? (
               <span className="chip green">{statusText ?? "confirmed"}</span>
@@ -83,9 +98,9 @@ export function TxModal({
 
           {done ? (
             <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={onClose}>Close</button>
+              <button className="btn" data-dismiss onClick={onClose}>Close</button>
               {state === "success" && primary ? (
-                <button className="btn primary" onClick={primary.onClick}>{primary.label}</button>
+                <button className="btn primary" data-primary onClick={primary.onClick}>{primary.label}</button>
               ) : null}
             </div>
           ) : null}

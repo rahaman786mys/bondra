@@ -208,7 +208,7 @@ export default function Loans({ live, demoState }: { live: LiveCtx | null; demoS
                 </h2>
                 <span className={`chip ${liveMode ? "plain" : coverage === null ? "plain" : coverage >= 1 ? "green" : "verm"}`} style={{ whiteSpace: "normal", textAlign: "right", maxWidth: "62%" }}>
                   {liveMode
-                    ? "not read on preprod"
+                    ? "Not read on Preprod"
                     : coverage === null
                       ? "No active certificates"
                       : coverage >= 1

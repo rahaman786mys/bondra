@@ -97,7 +97,7 @@ In Simulation, issue a 100 ADA certificate with four 2.50 ADA coupons on a 15-se
 
 ### Local Preprod
 
-Run [`just frontend`](#preprod-deployment--frontend) from the repository root. Choose **Live**, then **preprod board** for wallet-free reads. The board reads the Settings datum, available pool ADA and open escrows. The hosted copy serves the Simulation and links to historical Preprod receipts.
+Run [`just frontend`](#preprod-deployment--frontend) from the repository root. Select **Preprod**, then **Preprod board** for wallet-free reads. The board reads the Settings datum, available pool ADA and open escrows. In the hosted Simulation, choose **View Preprod receipts** for the historical loan desk transactions.
 
 Transaction controls use a connected CIP-30 wallet and the same desk builders as the CLI. Browser wallet coverage is unverified. The current browser exit flow requires locally stored note parameters; changing browser profiles or clearing site data can leave a note unavailable to that flow.
 
@@ -128,6 +128,8 @@ See [the protocol spec](spec/bondra.md) and [security review](SECURITY.md) for t
 The desk reads `pause_protocol`, `interest_bps_per_step`, `max_ltv_bps` and `loan_term_steps` from the typed ContractsLibrary Settings datum. The value is encoded as `Constr 0 [Constr 0 [Bool, Int, Int, Int]]`.
 
 One authorized key controls the propose/apply lifecycle for the committed Preprod Settings instance. Its configured `applyDelay` is `0`. This is an authorized two-transaction update. The desk checks the Settings reference and uses the configured parameters for new loans; rate and term already stored on an escrow remain in force.
+
+In the web app, select **Propose** and wait for the proposal to appear as pending on Preprod. When it is eligible, select **Apply now**. Each action submits a separate transaction. A submitted hash does not establish inclusion.
 
 ## CLI
 
@@ -163,9 +165,9 @@ From the repository root, run:
 just frontend
 ```
 
-Open <http://localhost:4173>, select **Live**, then **preprod board**. The command uses the committed `off-chain/settings.json` to generate the public deployment config, build the app and serve it with same-origin provider proxies. The wallet-free board requires no mnemonic, wallet or redeployment.
+Open <http://localhost:4173>, select **Preprod**, then **Preprod board**. The command uses the committed `off-chain/settings.json` to generate the public deployment config, build the app and serve it with same-origin provider proxies. The wallet-free board requires no mnemonic, wallet or redeployment.
 
-The default is keyless Koios. To use a Preprod Blockfrost project ID, copy `ui/.env.example` to `ui/.env`, set `BLOCKFROST_PROJECT_ID` there, and run the same command. The server proxy supplies the `project_id` header; the generated deployment file and browser bundle carry no key. Keyless chain reads were verified; the keyed proxy path was exercised with a mock, and a real keyed end-to-end run remains unverified.
+The default is keyless Koios. To use a Preprod Blockfrost project ID, copy `ui/.env.example` to `ui/.env`, set `BLOCKFROST_PROJECT_ID` there, and run the same command. The server proxy supplies the `project_id` header; the generated deployment file and browser bundle carry no key. Only `BLOCKFROST_PROJECT_ID` in `ui/.env` (or `ui/.env.local`) selects the keyed proxy; a root-only key or `DEMETER_API_KEY` is not used by the frontend. Keyless chain reads were verified; the keyed proxy path was exercised with a mock, and a real keyed end-to-end run remains unverified.
 
 ### Deployed scripts (Preprod)
 

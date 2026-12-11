@@ -5,10 +5,12 @@
  * Inputs (ui/.env, then ../.env, then the process environment):
  *   KOIOS_URL                                 — keyless preprod endpoint
  *                                               (recommended: https://preprod.koios.rest/api/v1)
- *   or BLOCKFROST_PROJECT_ID                  — a preprod project id; the
- *                                               server-side /blockfrost proxy
- *                                               injects it, so it is never
- *                                               written to the public file
+ *   or BLOCKFROST_PROJECT_ID                  — a preprod project id from
+ *                                               ui/.env or ui/.env.local;
+ *                                               the server-side /blockfrost
+ *                                               proxy injects it, so it is
+ *                                               never written to the public
+ *                                               file
  *   SETTINGS_FILE                             — Settings deployment
  *                                               (default: ../off-chain/settings.json)
  *   BOND_FILE                                 — optional bond deployment
@@ -40,14 +42,9 @@ function loadEnvFile(path) {
 
 loadEnvFile(resolve(uiRoot, ".env"));
 loadEnvFile(resolve(uiRoot, ".env.local"));
-loadEnvFile(resolve(repoRoot, ".env"));
 
 const koiosUrl = (process.env.KOIOS_URL ?? "").trim();
-const key = (
-  process.env.BLOCKFROST_PROJECT_ID ??
-  process.env.DEMETER_API_KEY ??
-  ""
-).trim();
+const key = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim();
 
 // Both providers are reached through same-origin proxies that `just frontend`
 // runs (browsers get no CORS from either). The Blockfrost key is injected into

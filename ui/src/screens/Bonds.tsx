@@ -49,9 +49,8 @@ export default function Bonds({
           Your <em>certificates</em>.
         </h1>
         <p className="lede">
-          One row per coupon. Claim advances the certificate and mints the step's coupon; redeem
-          burns what you hold at the vault for exactly its name. The certificate itself can be handed
-          over — drag it to the buyer docket.
+          In Simulation, claim a coupon when it is due, then redeem it to collect its ADA. Transfer
+          the certificate to pass on the remaining coupon rights and the principal claim.
         </p>
       </div>
 
@@ -456,7 +455,8 @@ function TransferPanel({
             <div className="sheet flat" style={{ marginTop: 12, background: "var(--sheet-2)" }}>
               <div className="mini-label">transfer certificate</div>
               <div className="dim small" style={{ marginTop: 4, marginBottom: 14 }}>
-                Drag the slip onto the buyer's docket — the remaining coupons travel with it.
+                Sign the transfer to hand over the certificate, or drag it to the buyer's docket.
+                Unclaimed coupons and the principal claim follow it.
               </div>
               <div className="row" style={{ alignItems: "stretch", gap: 16, flexWrap: "wrap" }}>
                 <motion.div

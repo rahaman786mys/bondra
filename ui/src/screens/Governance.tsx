@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { useStill } from "../components/Ink.js";
 import { applyParamsToScript, resolveScriptHash } from "@meshsdk/core";
-import { chainTime, getBundledValidators } from "bondra-off-chain";
+import { getBundledValidators } from "bondra-off-chain";
 import type { LiveCtx } from "../App.js";
 import { demo, useNow, type DemoState } from "../lib/demo.js";
 import { countdown, explorerBaseFor, pct } from "../lib/format.js";
@@ -29,6 +29,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
   const chainPending = liveMode ? live!.snapshot!.settings.pending : null;
   const simPending = !liveMode && live === null ? demoState.pending : null;
   const [stamp, setStamp] = useState(0);
+  const [busy, setBusy] = useState(false);
 
   const [form, setForm] = useState({
     interestBpsPerStep: demoState.params.interestBpsPerStep,
@@ -37,68 +38,123 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
   });
   const [tx, setTx] = useState<{ title: string; stage: "building" | "success" | "error"; hash?: string; error?: string; simulated?: boolean; statusText?: string } | null>(null);
 
-  const propose = (paused: boolean) => {
+  // Seed from the first successful Preprod read (or reset when leaving
+  // Preprod). Ordinary refreshes keep the user's edits.
+  useEffect(() => {
     if (liveMode) {
-      void (async () => {
-        setTx({ title: "Submit Settings update", stage: "building", simulated: false });
-        let proposeTx = "";
-        try {
-          const proposal = await live!.session.settings.proposeSettings({ paused, ...form });
-          proposeTx = await live!.session.submit(proposal.built);
+      const s = live!.snapshot!.settings;
+      setForm({
+        interestBpsPerStep: s.interestBpsPerStep,
+        maxLtvBps: s.maxLtvBps,
+        loanTermSteps: s.loanTermSteps,
+      });
+    } else if (live === null) {
+      setForm({
+        interestBpsPerStep: demoState.params.interestBpsPerStep,
+        maxLtvBps: demoState.params.maxLtvBps,
+        loanTermSteps: demoState.params.loanTermSteps,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode, live?.session]);
+
+  const waitInclusion = async (hash: string, timeoutMs = 20_000): Promise<boolean> => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      try {
+        const utxos = await live!.session.provider.fetchUTxOs(hash);
+        if (utxos.length > 0) return true;
+      } catch {
+        /* not indexed yet */
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    return false;
+  };
+
+  const propose = async (paused: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    if (liveMode) {
+      setTx({ title: "Propose Settings update", stage: "building", simulated: false });
+      try {
+        const proposal = await live!.session.settings.proposeSettings({ paused, ...form });
+        const hash = await live!.session.submit(proposal.built);
+        setTx({
+          title: "Proposal submitted",
+          stage: "success",
+          hash,
+          simulated: false,
+          statusText: "Proposal submitted · awaiting inclusion",
+        });
+        const included = await waitInclusion(hash);
+        if (included) {
+          const state = await live!.session.settings.read();
+          await live!.refresh();
           setTx({
-            title: "Proposal submitted",
+            title: "Proposal included",
             stage: "success",
-            hash: proposeTx,
+            hash,
             simulated: false,
-            statusText: "Proposal submitted · apply pending",
-          });
-          void live!.refresh();
-          for (let i = 0; i < 300; i++) {
-            const now = await chainTime(live!.session.provider);
-            if (now >= proposal.applyAfter) break;
-            await new Promise((r) => setTimeout(r, 2_000));
-          }
-          const applied = await live!.session.settings.apply();
-          const applyTx = await live!.session.submit(applied);
-          setStamp((s) => s + 1);
-          setTx({
-            title: "Settings applied",
-            stage: "success",
-            hash: applyTx,
-            simulated: false,
-            statusText: "Submitted · awaiting inclusion",
-          });
-          void live!.refresh();
-        } catch (e) {
-          setTx({
-            title: proposeTx ? "Proposal submitted · apply failed" : "Settings update failed",
-            stage: "error",
-            hash: proposeTx || undefined,
-            error: e instanceof Error ? e.message : String(e),
-            simulated: false,
+            statusText: state.pending
+              ? "Proposal included · pending apply"
+              : "Proposal included · applied on chain",
           });
         }
-      })();
+      } catch (e) {
+        setTx({
+          title: "Proposal failed",
+          stage: "error",
+          error: e instanceof Error ? e.message : String(e),
+          simulated: false,
+        });
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     demo.proposeParams({ paused, ...form });
     setTx({ title: "Propose (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" });
+    setBusy(false);
   };
 
-  const apply = () => {
+  const apply = async () => {
+    if (busy) return;
+    setBusy(true);
     if (liveMode) {
-      void (async () => {
-        setTx({ title: "Apply settings update", stage: "building", simulated: false });
-        try {
-          const applied = await live!.session.settings.apply();
-          const hash = await live!.session.submit(applied);
-          setStamp((s) => s + 1);
-          setTx({ title: "Settings applied", stage: "success", hash, simulated: false, statusText: "Submitted · awaiting inclusion" });
-          void live!.refresh();
-        } catch (e) {
-          setTx({ title: "Apply settings update", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false });
+      setTx({ title: "Apply Settings update", stage: "building", simulated: false });
+      try {
+        const applied = await live!.session.settings.apply();
+        const hash = await live!.session.submit(applied);
+        setTx({
+          title: "Apply submitted",
+          stage: "success",
+          hash,
+          simulated: false,
+          statusText: "Apply submitted · awaiting inclusion",
+        });
+        const included = await waitInclusion(hash);
+        if (included) {
+          // A submitted hash is not enough: require a fresh read with no
+          // pending proposal before claiming the Settings were applied.
+          const state = await live!.session.settings.read();
+          await live!.refresh();
+          if (!state.pending) {
+            setStamp((s) => s + 1);
+            setTx({
+              title: "Settings applied",
+              stage: "success",
+              hash,
+              simulated: false,
+              statusText: "Settings applied on Preprod",
+            });
+          }
         }
-      })();
+      } catch (e) {
+        setTx({ title: "Apply failed", stage: "error", error: e instanceof Error ? e.message : String(e), simulated: false });
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     const res = demo.applyParams();
@@ -106,6 +162,7 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
     setTx(res.ok
       ? { title: "Apply (simulated)", stage: "success", simulated: true, statusText: "Recorded in Simulation" }
       : { title: "Apply", stage: "error", error: res.error, simulated: true });
+    setBusy(false);
   };
 
   return (
@@ -204,8 +261,8 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
                 <button
                   className="btn primary block"
                   style={{ marginTop: 12 }}
-                  disabled={t < chainPending.applyAfter}
-                  onClick={apply}
+                  disabled={busy || t < chainPending.applyAfter}
+                  onClick={() => void apply()}
                 >
                   {t < chainPending.applyAfter ? `Apply in ${countdown(chainPending.applyAfter - t)}` : "Apply now"}
                 </button>
@@ -225,8 +282,8 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
                   <button
                     className="btn primary block"
                     style={{ marginTop: 12 }}
-                    disabled={t < simPending.applyAfter}
-                    onClick={apply}
+                    disabled={busy || t < simPending.applyAfter}
+                    onClick={() => void apply()}
                   >
                     {t < simPending.applyAfter ? `Apply in ${countdown(simPending.applyAfter - t)}` : "Apply now"}
                   </button>
@@ -278,19 +335,17 @@ export default function Governance({ live, demoState }: { live: LiveCtx | null; 
               </div>
             </div>
             <div className="row wrap" style={{ marginTop: 4 }}>
-              <button className="btn primary" onClick={() => propose(params.paused)}>
-                {liveMode ? "Submit Settings update" : "Propose update"}
+              <button className="btn primary" disabled={busy} onClick={() => void propose(params.paused)}>
+                Propose
               </button>
-              <button className="btn ghost" onClick={() => propose(!params.paused)}>
-                {liveMode
-                  ? `Submit ${params.paused ? "unpause" : "pause"} update`
-                  : `Propose ${params.paused ? "unpause" : "pause"}`}
+              <button className="btn ghost" disabled={busy} onClick={() => void propose(!params.paused)}>
+                Propose {params.paused ? "unpause" : "pause"}
               </button>
             </div>
             <div className="note" style={{ marginTop: 14 }}>
               {liveMode
-                ? "Only the configured Settings authority can propose and apply an update. Your wallet signs two transactions."
-                : "Apply the simulated update when the countdown ends."}
+                ? "Only the configured Settings authority can propose and apply changes. Propose and Apply now each ask your wallet to sign a separate transaction."
+                : "Propose, wait for the simulated countdown, then Apply now. Both results are recorded in Simulation."}
             </div>
           </div>
         </Reveal>

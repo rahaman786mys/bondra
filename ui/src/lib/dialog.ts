@@ -22,7 +22,13 @@ export function useDialog(onClose: () => void) {
         ) ?? [],
       ).filter((node) => node.offsetParent !== null);
 
-    focusables()[0]?.focus();
+    const first = focusables()[0];
+    if (first) {
+      first.focus();
+    } else {
+      el?.setAttribute("tabindex", "-1");
+      el?.focus();
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

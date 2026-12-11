@@ -345,8 +345,8 @@ def build():
 
     # ————————————————————— 4 · EVIDENCE —————————————————————
     d.page()
-    d.kicker("EVIDENCE")
-    d.title("What actually ran on Cardano.", italic_part="ran")
+    d.kicker("PREPROD RECEIPTS · SIMULATION")
+    d.title("On-chain receipts. Simulated transfer.", italic_part="Simulated transfer.")
 
     c = d.c
     c.setFillColor(INK2); c.setStrokeColor(LINE)
@@ -372,20 +372,20 @@ def build():
     d.para("The Buyer can claim coupons 2–4 when due and 100 ADA at maturity. All balances in this walkthrough are simulated.",
            M + 386, 284, 318, size=8.8, color=DIM, leading=13)
 
-    d.link("OPEN  3ad9c209…bd69a624  ↗", OPEN_TX, M, 204, size=8)
-    d.link("REPAY 05c93b5f…d9fceaee  ↗", REPAY_TX, M + 370, 204, size=8)
+    d.link("OPEN  3ad9c209…bd69a624  ↗", OPEN_TX, M, 212, size=8)
+    d.link("REPAY 05c93b5f…d9fceaee  ↗", REPAY_TX, M, 198, size=8)
 
     d.c.setFillColor(FAINT); d.c.setFont(MONO, 7)
-    d.c.drawString(M, 184, "CARDANO PREPROD · HISTORICAL RECEIPTS")
-    d.c.drawString(M + 370, 184, "CERTIFICATE TRANSFER SHOWN IN SIMULATION")
+    d.c.drawString(M, 180, "CARDANO PREPROD · HISTORICAL RECEIPTS")
+    d.c.drawString(M + 370, 212, "CERTIFICATE TRANSFER SHOWN IN SIMULATION")
 
     d.c.setFillColor(LINE)
-    d.c.line(M, 152, W - M, 152)
+    d.c.line(M, 158, W - M, 158)
 
     d.para(
         "ContractsLibrary supplies the CIP-113 vault, coupon policy and typed Settings. "
         "Bondra adds the Aiken loan desk, the MeshJS builders and the app.",
-        M, 128, W - 2 * M, size=10.5, color=TEXT, leading=16,
+        M, 132, W - 2 * M, size=10.5, color=TEXT, leading=16,
     )
     d.footer("04 · EVIDENCE")
     d.end()

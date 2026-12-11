@@ -49,9 +49,9 @@ export default function Deposit({
           Subscribe to the <em>four-step</em> bond.
         </h1>
         <p className="lede">
-          Each unit locks its principal in the vault and mints a bearer certificate at your stake
-          credential. Claim a coupon per step, redeem it at the vault, or sell the certificate — the
-          rest of the bond travels with it.
+          In Simulation, each unit locks 100 ADA of principal and issues one certificate. The
+          treasury funds the coupons upfront. You can redeem each coupon when due or transfer the
+          certificate with its remaining claims.
         </p>
       </div>
 

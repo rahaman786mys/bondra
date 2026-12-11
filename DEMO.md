@@ -2,44 +2,45 @@
 
 **The certificate changes hands. Its unclaimed coupons and principal claim follow it.**
 
-Bondra gives a Cardano treasury a way to fund coupons upfront and issue transferable, fixed-term ADA certificates. The certificate walkthrough uses simulated ADA. The separate loan desk has historical open and repay receipts on Cardano Preprod.
+A sponsoring Cardano treasury funds the coupons upfront. The certificate walkthrough uses simulated ADA. The separate loan desk has historical open and repay receipts on Cardano Preprod.
 
 ## Set up
 
-Open the [hosted Simulation](https://rahaman786mys.github.io/bondra/) in a fresh browser profile, with **Holder** selected. For a local rehearsal, use `just -f ui/Justfile dev` and open <http://localhost:5173>. Add `?still=1` for a still layout. Keep the two fallback images below ready.
+Open the [hosted Simulation](https://rahaman786mys.github.io/bondra/) in a fresh browser profile, with **Simulation** and **Holder** selected. To rehearse locally, run `just -f ui/Justfile dev` and open <http://localhost:5173>. Add `?still=1` for the still layout. Open both fallback images in adjacent tabs and make sure they are fully loaded before starting the clock.
 
-The offer is **100 ADA principal · four 2.50 ADA coupons**. The Simulation advances one step every 15 seconds. Neither its transfer nor its coupon redemption submits a transaction.
+The offer is **100 ADA principal · four 2.50 ADA coupons**. The Simulation advances one step every 15 seconds. Issuance, transfer and coupon redemption in the Simulation move no funds and submit no transactions.
 
 ## 60-second opening
 
 | Time | On screen | Say |
 |---|---|---|
-| 0–10 s | Point to the offer. Press **Issue a demo bond** and mint one 100 ADA certificate. | “The certificate changes hands. Its unclaimed coupons and the principal claim follow it. Bondra lets a Cardano treasury fund those coupons upfront.” |
-| 10–28 s | Choose **View certificate**. When **Claim** appears, claim coupon 1. Press **Redeem 2.50 ADA**. | “This Simulation uses 100 ADA of principal and four 2.50 ADA coupons. The Holder claims and redeems the first coupon before the transfer.” |
-| 28–44 s | Press **Transfer to demo buyer**, **Sign the transfer**, then **View as Buyer**. Point to coupon 1 paid, coupons 2–4 locked and the 100 ADA principal claim. | “The Buyer now holds the certificate. The first coupon stays paid to the original Holder. The Buyer can claim the remaining 7.50 ADA as those coupons come due, plus 100 ADA at maturity.” |
-| 44–60 s | Open **View preprod receipts**. Show Open and Repay, then close on the pilot. | “On Cardano Preprod, our separate desk borrowed 50 ADA against 150 ADA of collateral. Repayment restored the 50 ADA to the pool at zero interest and returned all 150 ADA. We propose charging the sponsoring treasury for issuance and servicing. Next: one paid, capped treasury pilot.” |
+| 0–12 s | Point to the offer and press **Issue a demo bond**. At about **9 s**, mint one certificate, then choose **View certificate**. | “The certificate changes hands. Its unclaimed coupons and principal claim follow it. A Cardano treasury funds the coupons upfront.” |
+| 12–28 s | When **Claim** appears for coupon 1 (around 24–26 s), claim it. Close the result, choose **Redeem 2.50 ADA**, then close the redemption result. | “In Simulation, this is 100 ADA of principal and four 2.50 ADA coupons. The Holder redeems coupon one.” |
+| 28–36 s | Choose **Transfer to demo buyer** and **Sign the transfer**. In the result dialog, choose **View as Buyer**. | “The Holder signs the transfer. The redeemed coupon stays paid.” |
+| 36–44 s | Bring the coupon ledger into view. Point to coupon 1 paid, coupons 2–4 locked and the Buyer’s 100 ADA principal claim. After the Buyer line, open **View Preprod receipts** at about **41 s**. | “Three coupons left, plus 100 ADA at maturity.” |
+| 44–60 s | Show both historical receipts together, then close on the pilot. | “Preprod desk: 50 ADA borrowed and repaid at zero interest. All 150 ADA collateral returned.” Then: “Next: one paid, capped treasury pilot for issuance and servicing.” |
 
 ### Fallbacks
 
-- **By 44 s, if the Buyer view has not appeared:** show [`docs/qa/fallback-buyer-holding.png`](docs/qa/fallback-buyer-holding.png). Say, “This is the captured Buyer view from the Simulation: coupon 1 paid, three coupons still to claim, and 100 ADA principal at maturity.”
-- **At 44 s, if the receipts cannot be opened promptly:** show [`docs/qa/fallback-preprod-receipts.png`](docs/qa/fallback-preprod-receipts.png). Say, “These are the historical Cardano Preprod desk receipts. The open used two pool inputs, 10 and 50 ADA. Repayment was 50 ADA at zero interest, and all 150 ADA collateral returned.” Finish with the paid pilot.
+- **At 36 s, if the Buyer view is not ready or coupon 2 has unlocked:** show [`fallback-buyer-holding.png`](docs/qa/fallback-buyer-holding.png). Say, “Captured Buyer view: three coupons left and the principal claim.” If there’s time, return to the app, dismiss any open transaction result and select **View Preprod receipts**.
+- **At 42.5 s, if the receipts dialog is not ready:** switch directly to [`fallback-preprod-receipts.png`](docs/qa/fallback-preprod-receipts.png). Say, “Captured Preprod receipts: 50 ADA repaid at zero interest. All 150 ADA collateral returned.” Then use the same paid-pilot close.
 
-Use buttons for the timed run. Dragging a coupon to the vault or dragging the certificate is optional. At maturity, the holder can choose **Graduate**, then **Redeem principal**, for the simulated 100 ADA principal payout.
+Use buttons for the timed run. Dragging a coupon or the certificate is optional. At maturity, the holder can choose **Graduate**, then **Redeem 100.00 ADA**, for the simulated principal payout.
 
 ## Extended walkthrough · 90 seconds
 
 1. **Loan docket · Simulation.** Open a loan with 300 ADA collateral and 100 ADA principal: 33.3% LTV against a 50% cap. Repay it. The pool receives principal plus accrued interest and the borrower gets the full collateral back. The bond reserve is separate.
-2. **Overdue position · Simulation.** Use **Liquidate** on the seeded overdue position. In the on-chain desk, liquidation is strictly after the deadline and requires the ability to burn the matching note. Debt is paid from the collateral; any surplus goes to the borrower. There is no keeper bounty, and the surplus can be zero.
-3. **Governance · Simulation.** Set interest to 150 bps, select **Propose update**, wait for the simulated countdown and choose **Apply now**. Show the updated offer for new loans. The on-chain desk snapshots the rate and term when a loan opens. The committed Preprod Settings instance uses one authorized key, a propose/apply pair and a configured delay of zero.
+2. **Overdue position · Simulation.** Use **Liquidate** on the seeded overdue position. The on-chain desk allows liquidation strictly after the deadline and requires the matching note burn. Debt is paid from collateral; any surplus returns to the borrower. There is no keeper bounty. The surplus can be zero.
+3. **Governance · Simulation.** Set interest to 150 bps, select **Propose**, wait for the simulated countdown and select **Apply now**. Show the updated offer for new loans. The on-chain desk snapshots the rate and term when a loan opens. The committed Preprod Settings uses one authorized key and a configured delay of zero; **Propose** and **Apply now** are separate Preprod transactions.
 
 ## Preprod receipts and board
 
 - [Open · 150 ADA locked, 50 ADA borrowed](https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624)
 - [Repay · 50 ADA to the pool at zero interest, all 150 ADA collateral returned](https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee)
 
-From the repository root, `just frontend` serves <http://localhost:4173>. Choose **Live**, then **preprod board** to read Settings, pool ADA and open escrows without a wallet. These values can change after the recorded receipts. The host uses keyless Koios by default; `ui/.env.example` documents the optional server-side Blockfrost key.
+From the repository root, `just frontend` serves <http://localhost:4173>. Select **Preprod**, then **Preprod board**, to read Settings, pool ADA and open escrows without a wallet. These values can change after the recorded receipts. The default is keyless Koios; `ui/.env.example` documents the optional server-side Blockfrost key.
 
-The receipts establish the desk's open and repay transactions. The certificate walkthrough is simulated. The separate CIP-113 CLI lifecycle on Yaci is owner-reported; the CIP-113 bond core is not deployed on Preprod in this release. Browser signing and clean-profile note recovery have not been independently verified.
+The historical receipts cover the desk’s open and repay transactions. The certificate walkthrough is a Simulation. The separate CIP-113 CLI lifecycle on Yaci is owner-reported; the bond core is not deployed on Preprod in this release. Browser signing and clean-profile note recovery have not been independently verified.
 
 ## Product and protocol Q&A
 

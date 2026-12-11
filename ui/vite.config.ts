@@ -23,11 +23,7 @@ const uiRoot = fileURLToPath(new URL("./", import.meta.url));
 // base path; local `just frontend` keeps "/".
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, uiRoot, "");
-  const blockfrostKey = (
-    env.BLOCKFROST_PROJECT_ID ??
-    process.env.BLOCKFROST_PROJECT_ID ??
-    ""
-  ).trim();
+  const blockfrostKey = (env.BLOCKFROST_PROJECT_ID ?? "").trim();
 
   // Browsers cannot call either indexer directly (no CORS headers). `just
   // frontend` and `just dev` proxy server-side; deployment.json only names the

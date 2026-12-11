@@ -12,6 +12,7 @@ import { useStill } from "./components/Ink.js";
 import { Backdrop } from "./components/Backdrop.js";
 import { PreprodBoard } from "./components/PreprodBoard.js";
 import { Receipts } from "./components/Receipts.js";
+import { PreprodBondNotice, PreprodGate } from "./components/PreprodGate.js";
 
 export type Tab = "overview" | "deposit" | "bonds" | "loans" | "governance";
 
@@ -41,14 +42,15 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("overview");
   const [mode, setMode] = useState<"demo" | "live">("demo");
   const deploymentState = useDeployment();
-  const liveState = useLive(deploymentState.deployment);
+  const liveState = useLive(deploymentState.deployment, mode);
   const d = useDemo();
   const reduce = useStill();
   const stageRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    // AnimatePresence unmounts the previous screen before mounting the next,
-    // so wait out the 340 ms transition before focusing the new heading.
+    // AnimatePresence unmounts the previous screen before mounting the next.
+    // Never steal focus from an open dialog while waiting it out.
     const id = window.setTimeout(() => {
+      if (document.querySelector('[role="dialog"]')) return;
       const heading = stageRef.current?.querySelector<HTMLElement>("h1");
       if (heading) {
         heading.setAttribute("tabindex", "-1");
@@ -81,11 +83,12 @@ export default function App() {
   }, [theme]);
 
   const live = liveState.ctx;
-  const activeMode = mode === "live" && live ? "live" : "demo";
-  // Screens only see the connected session in Live mode. Returning to
-  // Simulation must restore the local session and never touch the wallet.
-  const activeLive = activeMode === "live" ? live : null;
-  const paused = activeMode === "live" ? live?.snapshot?.settings.paused ?? false : d.params.paused;
+  // The selected mode drives the masthead and content even before a session
+  // exists. Only a successful Preprod snapshot is passed to the screens.
+  const preprodReady = mode === "live" && live !== null && live.snapshot !== null;
+  const stale = preprodReady && live?.error !== null;
+  const activeLive = preprodReady ? live : null;
+  const paused = preprodReady ? live!.snapshot!.settings.paused : d.params.paused;
 
   return (
     <div className="shell">
@@ -113,11 +116,19 @@ export default function App() {
                 <span className="glyph">{theme === "night" ? "☀" : "☾"}</span>
                 {theme === "night" ? "day" : "night"}
               </button>
-              <span className={`chip mode-chip ${activeMode === "live" ? "green" : "plain"}`}>
+              <span className={`chip mode-chip ${mode === "live" ? "green" : "plain"}`}>
                 <span className="pip" />
-                {activeMode === "live" ? `live · ${live!.deployment.network}` : "Simulation"}
+                {mode === "live"
+                  ? preprodReady
+                    ? stale
+                      ? "preprod · stale"
+                      : "preprod"
+                    : "preprod · not connected"
+                  : "Simulation"}
               </span>
-              <span className={`chip ${paused ? "verm" : "plain"}`}>{paused ? "paused" : "open"}</span>
+              {mode === "demo" || preprodReady ? (
+                <span className={`chip ${paused ? "verm" : "plain"}`}>{paused ? "paused" : "open"}</span>
+              ) : null}
               <span className="rule-v" />
               <span className="num" style={{ letterSpacing: "0.12em" }}>{today()}</span>
               <span className="rule-v" />
@@ -147,7 +158,7 @@ export default function App() {
               ))}
             </nav>
 
-            {activeMode === "demo" ? (
+            {mode === "demo" ? (
               <div className="row" style={{ paddingBottom: 6 }}>
                 <span className="mini-label">acting as</span>
                 <div className="mode-switch">
@@ -163,26 +174,58 @@ export default function App() {
       <div className="rail">bondra · fixed-term credit · cardano</div>
 
       <main className="stage" ref={stageRef}>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={tab}
-            initial={reduce ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduce ? undefined : { opacity: 0, y: -10 }}
-            transition={{ duration: 0.34, ease: [0.22, 0.7, 0.2, 1] }}
-          >
-            {tab === "overview" && <Overview go={setTab} live={activeLive} demoState={d} />}
-            {tab === "deposit" && <Deposit live={activeLive} demoState={d} go={setTab} />}
-            {tab === "bonds" && <Bonds live={activeLive} demoState={d} go={setTab} />}
-            {tab === "loans" && <Loans live={activeLive} demoState={d} />}
-            {tab === "governance" && <Governance live={activeLive} demoState={d} />}
-          </motion.div>
-        </AnimatePresence>
+        {mode === "live" && !preprodReady ? (
+          <PreprodGate
+            checked={deploymentState.checked}
+            deployment={deploymentState.deployment}
+            connecting={liveState.connecting}
+            error={liveState.error}
+            connected={live !== null}
+            hasSnapshot={live?.snapshot != null}
+            onConnect={liveState.connect}
+            onRetry={() => void liveState.refresh()}
+            onSwitchSimulation={() => setMode("demo")}
+          />
+        ) : (
+          <>
+            {stale ? (
+              <div className="note warn" style={{ marginBottom: 16 }}>
+                Could not refresh Preprod. Showing the last successful read.
+                <button className="btn small" style={{ marginLeft: 10 }} onClick={() => void liveState.refresh()}>
+                  Retry Preprod
+                </button>
+              </div>
+            ) : null}
+            <fieldset disabled={stale} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={tab}
+                  initial={reduce ? false : { opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduce ? undefined : { opacity: 0, y: -10 }}
+                  transition={{ duration: 0.34, ease: [0.22, 0.7, 0.2, 1] }}
+                >
+                  {mode === "live" && (tab === "deposit" || tab === "bonds") ? (
+                    <PreprodBondNotice onSwitchSimulation={() => setMode("demo")} />
+                  ) : (
+                    <>
+                      {tab === "overview" && <Overview go={setTab} live={activeLive} demoState={d} />}
+                      {tab === "deposit" && <Deposit live={activeLive} demoState={d} go={setTab} />}
+                      {tab === "bonds" && <Bonds live={activeLive} demoState={d} go={setTab} />}
+                      {tab === "loans" && <Loans live={activeLive} demoState={d} />}
+                      {tab === "governance" && <Governance live={activeLive} demoState={d} />}
+                    </>
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </fieldset>
+          </>
+        )}
 
         <div className="spread" style={{ marginTop: 44, paddingTop: 12, borderTop: "1px solid var(--rule)" }}>
           <span className="mini-label">Aiken validators · CIP-113 · contracts-library</span>
           <span className="mini-label">
-            {activeMode === "demo" ? "simulated ledger — no funds move" : "every action is a transaction"}
+            {mode === "demo" ? "Simulated ledger · no funds move" : "Cardano Preprod · loan desk"}
           </span>
         </div>
       </main>
@@ -211,36 +254,35 @@ function WalletPanel({
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", rowGap: 8 }}>
       <div className="mode-switch">
-        <button data-on={mode === "demo"} onClick={() => setMode("demo")}>Demo</button>
+        <button data-on={mode === "demo"} onClick={() => setMode("demo")}>Simulation</button>
         <button
           data-on={mode === "live"}
           onClick={() => setMode("live")}
-          title={deployment.deployment ? "Live mode" : "Serve ui/public/deployment.json to enable live mode"}
+          title={deployment.deployment ? "Preprod mode" : "Serve ui/public/deployment.json to enable Preprod"}
         >
-          Live
+          Preprod
         </button>
       </div>
 
       {mode === "demo" ? (
         <button className="wallet" onClick={() => setOpen(!open)} title={`${ada(demoBalance)} ADA (simulated)`}>
           <span className="dot on" />
-          <span>demo wallet</span>
+          <span>simulation wallet</span>
           <span className="bal">{ada(demoBalance, 0)} ADA</span>
         </button>
       ) : !live.ctx ? (
         <div style={{ position: "relative" }}>
           <button className="wallet" onClick={() => setOpen(!open)}>
             <span className="dot" />
-            {live.connecting ? "connecting…" : "connect wallet"}
+            {live.connecting ? "Connecting wallet…" : "Connect wallet"}
             <span className="faint">{wallets.length}</span>
           </button>
           {open ? (
             <div className="docket" style={{ position: "absolute", right: 0, top: 34, minWidth: 210, zIndex: 40 }}>
               {deployment.deployment === null ? (
                 <div className="docket-row" style={{ whiteSpace: "normal" }}>
-                  This hosted copy is the simulated demo. Live mode runs locally:{" "}
-                  <span className="mono">just frontend</span>, then Live → connect a CIP-30 wallet
-                  (Eternl, Lace, Nami).
+                  Preprod is not configured here. Run <span className="mono">just frontend</span>{" "}
+                  locally to open the Preprod board.
                 </div>
               ) : wallets.length === 0 ? (
                 <div className="docket-row" style={{ whiteSpace: "normal" }}>
@@ -269,13 +311,13 @@ function WalletPanel({
         </button>
       )}
 
-      <button className="theme-btn" onClick={() => setReceipts(true)} title="The real preprod loan-desk transactions">
-        View preprod receipts
+      <button className="theme-btn" onClick={() => setReceipts(true)} title="The real Preprod loan-desk transactions">
+        View Preprod receipts
       </button>
 
-      {mode === "live" && !live.ctx && deployment.deployment ? (
-        <button className="theme-btn" onClick={() => setBoard(true)} title="Read preprod without a wallet">
-          preprod board
+      {mode === "live" && deployment.deployment && (!live.ctx || !live.ctx.snapshot || live.ctx.error) ? (
+        <button className="theme-btn" onClick={() => setBoard(true)} title="Read Preprod without a wallet">
+          Preprod board
         </button>
       ) : null}
 
@@ -304,15 +346,19 @@ function useDeployment() {
   return { deployment, checked };
 }
 
-function useLive(deployment: DeploymentFile | null) {
+function useLive(deployment: DeploymentFile | null, mode: "demo" | "live") {
   const [ctx, setCtx] = useState<LiveCtx | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const refresh = async (session = ctx?.session) => {
-    if (!session) return;
+    if (!session || modeRef.current !== "live") return;
     try {
       const snapshot = await session.snapshot();
+      // A late read from a previous selection must not overwrite the session.
+      if (modeRef.current !== "live") return;
       setCtx((c) => (c && c.session === session ? { ...c, snapshot, error: null } : c));
       setError(null);
     } catch (e) {
@@ -329,16 +375,23 @@ function useLive(deployment: DeploymentFile | null) {
       const session = await LiveSession.connect(walletName, deployment);
       const next: LiveCtx = { deployment, session, snapshot: null, error: null, refresh: () => refresh(session) };
       setCtx(next);
+      setConnecting(false);
       const snapshot = await session.snapshot();
-      setCtx({ ...next, snapshot });
-      const id = setInterval(() => void refresh(session), 15_000);
-      window.addEventListener("beforeunload", () => clearInterval(id), { once: true });
+      setCtx(modeRef.current === "live" ? { ...next, snapshot } : next);
     } catch (e) {
       setError(msg(e));
     } finally {
       setConnecting(false);
     }
   };
+
+  useEffect(() => {
+    if (mode !== "live" || !ctx) return;
+    const session = ctx.session;
+    const id = window.setInterval(() => void refresh(session), 15_000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, ctx?.session]);
 
   return { ctx, connecting, error, connect, refresh: () => refresh() };
 }
