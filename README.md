@@ -14,7 +14,8 @@ Bondra is a prototype for fixed-term ADA certificates on Cardano. A sponsoring t
 | [Follow the certificate](https://rahaman786mys.github.io/bondra/story/) | A 78-second narrated film with synced captions and a transcript. |
 | [Pitch deck](docs/pitch.pdf) | Treasury-funded coupons, sponsor pricing and the paid pilot. |
 | [Demo walkthrough](DEMO.md) | The 60-second certificate walkthrough and extended loan desk demo. |
-| [Historical Preprod receipts](#historical-preprod-receipts) | Separate loan desk transactions: [open](https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624) and [repay](https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee). |
+| [Live Preprod receipts](PROOF.md#live-preprod-run--12-december-2026) | The desk opened and repaid a 20 ADA loan on 12 Dec 2026: [open](https://preprod.cardanoscan.io/transaction/a2c314f86c3c2b9359b94e7ab375f06a97597220464bdcc66e3bd4a2ab4e8393) and [repay](https://preprod.cardanoscan.io/transaction/16daeffc3e557f5739508a530b57474eeab3e58458e1eb07ee2aa659314c8054). |
+| [Historical Preprod receipts](#historical-preprod-receipts) | The earlier loan desk pair: [open](https://preprod.cardanoscan.io/transaction/3ad9c209966597b34185eeb2441b1a3ab256539e64e12c5a3fbd8ebdbd69a624) and [repay](https://preprod.cardanoscan.io/transaction/05c93b5f1a7fab0f232299855d1a927dd69670864425371c7bc57b11d9fceaee). |
 | [Local Preprod setup](#preprod-deployment--frontend) | Read Settings, available pool ADA and open escrows without a wallet. |
 | [Source](#repository) | [Aiken validators](on-chain/validators/), [MeshJS builders](off-chain/src/) and [web app](ui/src/). |
 
@@ -102,7 +103,7 @@ In Simulation, issue a 100 ADA certificate with four 2.50 ADA coupons on a 15-se
 
 ### Local Preprod
 
-Run [`just frontend`](#preprod-deployment--frontend) from the repository root. Select **Preprod**, then **Preprod board** for wallet-free reads. The board reads the Settings datum, available pool ADA and open escrows. In the hosted Simulation, choose **View Preprod receipts** for the historical loan desk transactions.
+Run [`just frontend`](#preprod-deployment--frontend) from the repository root. Select **Preprod**, then **Preprod board** for wallet-free reads. The board reads the Settings datum, available pool ADA and open escrows. In the hosted Simulation, choose **View Preprod receipts** for the live and historical loan desk transactions.
 
 Transaction controls use a connected CIP-30 wallet and the same desk builders as the CLI. Browser wallet coverage is unverified. The current browser exit flow requires locally stored note parameters; changing browser profiles or clearing site data can leave a note unavailable to that flow.
 
@@ -115,7 +116,7 @@ Transaction controls use a connected CIP-30 wallet and the same desk builders as
 | Build and CI | The [CI workflow](https://github.com/rahaman786mys/bondra/actions/workflows/ci.yml) builds the project and requires the devnet leg. |
 | Aiken | 25 checks, zero errors or warnings, including note identity, opening checks, rate and term snapshots, liquidation and repayment while paused. |
 | Off-chain and devnet | Twelve off-chain unit tests, one Yaci smoke test and two Yaci desk scenarios: open and repay; builder rejects new lending while paused. |
-| Public Preprod | The [open and repay receipts](#historical-preprod-receipts) show the desk using split pool liquidity and returning the full collateral on repayment. |
+| Public Preprod | The [live](#live-preprod-receipts) and [historical](#historical-preprod-receipts) open/repay pairs show the desk using split pool liquidity and returning the full collateral. |
 | Bond CLI | Separate owner-reported Yaci lifecycle run; see the harness above. |
 | Web | Hosted certificate walkthrough in Simulation; local wallet-free Preprod board verified through keyless Koios. |
 
@@ -185,6 +186,15 @@ This deployment covers the typed Settings instance and the ADA loan desk. The on
 | Typed Settings | `addr_test1wqj37fctnum4n28f0zkjz4fre9jg3ndq8j5nay8h6wv547cyun3p7` · policy `251f270b9f3759a8e978ad215523c96488cda03ca93e90f7d3994afb` |
 | Loan desk | `addr_test1wzpa4p59qf8dz7jq7r3m0g8mjzv5d40u87hdmwvss2mg8ccjez950` · hash `83da8685024ed17a40f0e3b7a0fb909946d5fc3faeddb99082b683e3` |
 | One-shot loan note | Example policy `3e7c6becc3c600e983101b99c94ec653464b3f0a7ac359a11502f8d0` · asset name `loan-pre1` |
+
+### Live Preprod receipts
+
+| Step | Preprod receipt |
+|---|---|
+| Open: 50 ADA collateral, 20 ADA borrowed | [`a2c314f8…`](https://preprod.cardanoscan.io/transaction/a2c314f86c3c2b9359b94e7ab375f06a97597220464bdcc66e3bd4a2ab4e8393) |
+| Repay: 20.80 ADA (1%/step × 4), 50 ADA collateral returned | [`16daeffc…`](https://preprod.cardanoscan.io/transaction/16daeffc3e557f5739508a530b57474eeab3e58458e1eb07ee2aa659314c8054) |
+
+The live note policy `be703b6b…` was derived from the open-time seed UTxO. The desk pool grew from 60 to 60.80 ADA. [PROOF.md](PROOF.md) records the full evidence and reproduction steps.
 
 ### Historical Preprod receipts
 
